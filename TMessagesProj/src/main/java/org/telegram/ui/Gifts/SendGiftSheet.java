@@ -7,6 +7,7 @@ import static org.telegram.messenger.LocaleController.formatSpannable;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.FileLog;
 import android.app.Activity;
 import android.content.Context;
@@ -939,7 +940,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
             items.add(UItem.asSpace(dp(12)));
         }
         if (starGift != null) {
-            if (starGift.can_upgrade && !self) {
+            if (starGift.can_upgrade && (!self || LocalProfile.isEnabled(currentAccount))) {
                 items.add(UItem.asShadow(-3, null));
                 items.add(UItem.asCheck(2, StarsIntroActivity.replaceStarsWithPlain(formatString(self ? R.string.Gift2UpgradeSelf : R.string.Gift2Upgrade, (int) starGift.upgrade_stars), .78f)).setChecked(upgrade));
                 items.add(UItem.asShadow(-5, forceNotUpgrade ? formatString(dialogId < 0 ? R.string.Gift2NoUpgradeChannelForcedInfo : R.string.Gift2NoUpgradeForcedInfo, name) : forceUpgrade ? formatString(dialogId < 0 ? R.string.Gift2UpgradeChannelForcedInfo : R.string.Gift2UpgradeForcedInfo, name) : AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(self ? getString(R.string.Gift2UpgradeSelfInfo) : formatString(dialogId >= 0 ? R.string.Gift2UpgradeInfo : R.string.Gift2UpgradeChannelInfo, name), () -> {

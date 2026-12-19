@@ -35,6 +35,7 @@ import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.FileLoader;
@@ -123,6 +124,32 @@ public class StarGiftPreviewSheet extends BottomSheetWithRecyclerListView {
     private final BlurredBackgroundDrawableViewFactory glassFactory;
     private @Nullable Attributes selectedAttributes;
     private final boolean crafting;
+
+    public StarGiftPreviewSheet setSelectionAction(Utilities.Callback<Attributes> onSelect, Runnable onCancel) {
+        final boolean[] accepted = { false };
+        final FrameLayout.LayoutParams tabs = (FrameLayout.LayoutParams) tabsSelectorView.getLayoutParams();
+        tabs.bottomMargin += dp(58);
+        tabsSelectorView.setLayoutParams(tabs);
+        recyclerListView.setPadding(recyclerListView.getPaddingLeft(), recyclerListView.getPaddingTop(),
+                recyclerListView.getPaddingRight(), recyclerListView.getPaddingBottom() + dp(58));
+        ButtonWithCounterView done = new ButtonWithCounterView(getContext(), resourcesProvider).setRound();
+        done.setText(getString(R.string.Done));
+        containerView.addView(done, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 16, 0, 16, 7));
+        done.setOnClickListener(v -> {
+            final Attributes choice = mode == Mode.SELECTED ? selectedAttributes : new Attributes(
+                    topView.getUpgradeBackdropAttribute(),
+                    topView.getUpgradePatternAttribute(),
+                    topView.getUpgradeImageViewAttribute());
+            if (choice == null || choice.model == null || choice.pattern == null || choice.backdrop == null) return;
+            accepted[0] = true;
+            dismiss();
+            onSelect.run(choice);
+        });
+        setOnDismissListener(() -> {
+            if (!accepted[0]) onCancel.run();
+        });
+        return this;
+    }
 
     private static double getRarityIndex(TL_stars.StarGiftAttribute attr) {
         if (attr.rarity instanceof TL_stars.TL_starGiftAttributeRarity) {

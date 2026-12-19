@@ -1414,4 +1414,6 @@
     <string name="MaximumReactionsGroupValue_many">%d реакций на сообщение</string>
     <string name="MaximumReactionsGroupValue_other">%d реакций на сообщение</string>
     <string name="MaximumReactionsGroupInfo">Ограничьте количество разных реакций, которые можно поставить на сообщение, включая уже отправленные.</string>
+    <string name="VisuGramOwnerBadgeText">^1 владелец visuGram</string>
+    <string name="VisuGramOwnerBadgeDescription">Владелец visuGram</string>
 </resources>

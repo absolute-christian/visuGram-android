@@ -42,6 +42,7 @@ import org.telegram.messenger.EmuDetector;
 import org.telegram.messenger.FileLoadOperation;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.FileUploadOperation;
 import org.telegram.messenger.KeepAliveJob;
 import org.telegram.messenger.LocaleController;
@@ -492,6 +493,21 @@ public class ConnectionsManager extends BaseController {
             }
             object = modifiedRequest;
             object = FeedRequestNormalizer.normalize(currentAccount, object);
+            if (LocalProfile.blocksRequest(currentAccount, object)) {
+                object.freeResources();
+                TLRPC.TL_error error = new TLRPC.TL_error();
+                error.code = 406;
+                error.text = LocalProfile.PAYMENT_BLOCKED;
+                LocalProfile.showBlocked(currentAccount);
+                Utilities.stageQueue.postRunnable(() -> {
+                    if (onComplete != null) {
+                        onComplete.run(null, error);
+                    } else if (onCompleteTimestamp != null) {
+                        onCompleteTimestamp.run(null, error, 0);
+                    }
+                });
+                return;
+            }
 
             NativeByteBuffer buffer = new NativeByteBuffer(object.getObjectSize());
             object.serializeToStream(buffer);

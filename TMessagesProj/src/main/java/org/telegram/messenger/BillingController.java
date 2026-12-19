@@ -262,6 +262,10 @@ public class BillingController implements PurchasesUpdatedListener, BillingClien
     }
 
     public void launchBillingFlow(Activity activity, AccountInstance accountInstance, TLRPC.InputStorePaymentPurpose paymentPurpose, List<BillingFlowParams.ProductDetailsParams> productDetails, BillingFlowParams.SubscriptionUpdateParams subscriptionUpdateParams, boolean checkedConsume) {
+        if (accountInstance != null && LocalProfile.isEnabled(accountInstance.getCurrentAccount())) {
+            LocalProfile.showBlocked(accountInstance.getCurrentAccount());
+            return;
+        }
         if (!isReady() || activity == null) {
             return;
         }

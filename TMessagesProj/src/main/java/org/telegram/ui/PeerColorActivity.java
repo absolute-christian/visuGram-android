@@ -62,6 +62,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.exteragram.messenger.ExteraConfig;
 
+import org.telegram.ui.Stars.LocalGifts;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
@@ -258,7 +260,13 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
                     TLRPC.User user = getUserConfig().getCurrentUser();
                     selectedColor = UserObject.getProfileColorId(user);
                     selectedEmoji = UserObject.getProfileEmojiId(user);
-                    selectedEmojiCollectible = user != null && user.emoji_status instanceof TLRPC.TL_emojiStatusCollectible ? (TLRPC.TL_emojiStatusCollectible) user.emoji_status : null;
+                    selectedEmojiCollectible = LocalGifts.profileStatus(currentAccount, getUserConfig().getClientUserId());
+                    if (selectedEmojiCollectible != null) {
+                        selectedColor = -1;
+                        selectedEmoji = 0;
+                    } else if (user != null && user.emoji_status instanceof TLRPC.TL_emojiStatusCollectible) {
+                        selectedEmojiCollectible = (TLRPC.TL_emojiStatusCollectible) user.emoji_status;
+                    }
                     selectedPeerCollectible = null;
                 }
             } else {
@@ -920,6 +928,10 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
                     final boolean c = eq(me.color instanceof TLRPC.TL_peerColorCollectible ? (TLRPC.TL_peerColorCollectible) me.color : null, selectedPeerCollectible);
                     return !(a && b && c);
                 } else {
+                    final TLRPC.TL_emojiStatusCollectible localStatus = LocalGifts.profileStatus(currentAccount, me.id);
+                    if (localStatus != null) {
+                        return selectedEmojiCollectible == null || selectedEmojiCollectible.collectible_id != localStatus.collectible_id;
+                    }
                     final boolean a = selectedColor == (me.emoji_status instanceof TLRPC.TL_emojiStatusCollectible ? -1 : UserObject.getProfileColorId(me));
                     final boolean b = selectedEmoji == (me.emoji_status instanceof TLRPC.TL_emojiStatusCollectible ? 0 : UserObject.getOnlyProfileEmojiId(me));
                     final boolean c = eq(me.emoji_status instanceof TLRPC.TL_emojiStatusCollectible ? (TLRPC.TL_emojiStatusCollectible) me.emoji_status : null , selectedEmojiCollectible);
@@ -1255,7 +1267,7 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
                     buttonState.subText = null;
                 }
             } else {
-                buttonState.text = !getUserConfig().isPremium() && !isChannel ? buttonLocked : (selectedEmojiCollectible != null ? buttonCollectible : buttonUnlocked);
+                buttonState.text = !getUserConfig().isPremium() && !isChannel && !hasLocalProfileSelection() ? buttonLocked : (selectedEmojiCollectible != null ? buttonCollectible : buttonUnlocked);
                 buttonState.subText = null;
             }
             if (getButtonPage() == this) {
@@ -1878,6 +1890,12 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
         ThemeBind.textColor((TextView) alertDialog.getButton(DialogInterface.BUTTON_NEGATIVE), Theme.key_text_RedBold, getResourceProvider());
     }
 
+    private boolean hasLocalProfileSelection() {
+        return !isChannel && LocalProfile.isEnabled(currentAccount) && profilePage != null
+                && ((profilePage.selectedEmojiCollectible != null && LocalGifts.isLocalId(profilePage.selectedEmojiCollectible.collectible_id))
+                || LocalGifts.profileStatus(currentAccount, getUserConfig().getClientUserId()) != null);
+    }
+
     private void buttonClick() {
         if (loading) {
             return;
@@ -1885,7 +1903,7 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
         if (isChannel) {
             finishFragment();
         } else {
-            if (!getUserConfig().isPremium()) {
+            if (!getUserConfig().isPremium() && !hasLocalProfileSelection()) {
                 showDialog(new PremiumFeatureBottomSheet(PeerColorActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_NAME_COLOR, true));
                 return;
             }
@@ -1952,6 +1970,14 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
     private boolean applyingName, applyingProfile;
     private boolean applying;
     private void apply() {
+        if (hasLocalProfileSelection()) {
+            final TLRPC.TL_emojiStatusCollectible selected = profilePage.selectedEmojiCollectible;
+            if (selected == null || LocalGifts.isLocalId(selected.collectible_id)) {
+                LocalGifts.setProfileGift(currentAccount, selected == null ? 0 : selected.collectible_id);
+                return;
+            }
+            LocalGifts.setProfileGift(currentAccount, 0);
+        }
         if (applying || !isChannel && !getUserConfig().isPremium()) {
             return;
         }

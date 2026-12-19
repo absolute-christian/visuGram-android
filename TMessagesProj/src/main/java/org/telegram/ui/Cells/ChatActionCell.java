@@ -63,6 +63,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 
+import org.telegram.ui.Stars.StarsController;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BotInlineKeyboard;
@@ -142,6 +143,7 @@ import org.telegram.ui.GradientClip;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.ProfileActivity;
+import org.telegram.ui.Stars.LocalGifts;
 import org.telegram.ui.Stars.GiftOfferSheet;
 import org.telegram.ui.Stars.StarGiftSheet;
 import org.telegram.ui.Stars.StarGiftUniqueActionLayout;
@@ -502,6 +504,9 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
                 MessageObject messageObject = currentMessageObject;
                 if (messageObject != null && !messageObject.playedGiftAnimation) {
                     messageObject.playedGiftAnimation = true;
+                    if (LocalGifts.isLocal(messageObject)) {
+                        LocalGifts.markAnimationPlayed(currentAccount, messageObject.getId());
+                    }
                     drawable.setCurrentFrame(0, false);
                     AndroidUtilities.runOnUIThread(drawable::restart);
 
@@ -1727,6 +1732,23 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
 
     private void openStarsGiftTransaction() {
         if (currentMessageObject == null || currentMessageObject.messageOwner == null) return;
+        if (LocalGifts.isLocal(currentMessageObject)) {
+            final long dialogId = currentMessageObject.getDialogId();
+            final TL_stars.SavedStarGift gift = LocalGifts.find(currentAccount, dialogId, currentMessageObject.getId());
+            if (gift != null) {
+                new StarGiftSheet(getContext(), currentAccount, dialogId, themeDelegate)
+                        .set(gift, StarsController.getInstance(currentAccount).getProfileGiftsList(dialogId))
+                        .show();
+            } else {
+                final TL_stars.SavedStarGift event = LocalGifts.findMessage(currentAccount, dialogId, currentMessageObject.getId());
+                if (event != null) {
+                    new StarGiftSheet(getContext(), currentAccount, dialogId, themeDelegate)
+                            .setLocalHistory(event)
+                            .show();
+                }
+            }
+            return;
+        }
         if (currentMessageObject.messageOwner.action instanceof TLRPC.TL_messageActionGiftStars) {
             StarsIntroActivity.showTransactionSheet(getContext(), currentAccount, currentMessageObject.messageOwner.date, currentMessageObject.messageOwner.from_id, currentMessageObject.messageOwner.peer_id, (TLRPC.TL_messageActionGiftStars) currentMessageObject.messageOwner.action, avatarStoryParams.resourcesProvider);
         } else if (currentMessageObject.messageOwner.action instanceof TLRPC.TL_messageActionPrizeStars) {

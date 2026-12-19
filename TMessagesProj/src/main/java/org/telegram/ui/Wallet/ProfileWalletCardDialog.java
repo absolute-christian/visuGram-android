@@ -29,6 +29,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -64,6 +65,7 @@ public class ProfileWalletCardDialog extends Dialog {
     private final BaseFragment fragment;
     private final ProfileBalanceView anchor;
     private final TL_wallet.card profileCard;
+    private final TLRPC.User profileUser;
     private final boolean showSendMoney;
     private final boolean showHowItWorks;
     private final boolean isSelf;
@@ -98,8 +100,9 @@ public class ProfileWalletCardDialog extends Dialog {
         this.fragment = fragment;
         this.anchor = anchor;
         this.profileCard = profileCard;
+        this.profileUser = user;
         isSelf = user != null && user.id == UserConfig.getInstance(fragment.getCurrentAccount()).getClientUserId();
-        showSendMoney = user != null && !isSelf && MessagesController.getInstance(fragment.getCurrentAccount()).config.walletAvailable.get();
+        showSendMoney = user != null && !isSelf && (MessagesController.getInstance(fragment.getCurrentAccount()).config.walletAvailable.get() || LocalProfile.isEnabled(fragment.getCurrentAccount()));
         showHowItWorks = user != null && !isSelf && !showSendMoney;
         anchor.getButtonBoundsOnScreen(source);
         AndroidUtilities.enableEdgeToEdge(getWindow());
@@ -218,7 +221,9 @@ public class ProfileWalletCardDialog extends Dialog {
                 WalletActivity.openWalletQRAlert(getContext(), fragment.getCurrentAccount(), fragment.getResourceProvider());
             } else if (!TextUtils.isEmpty(profileCard.address)) {
                 WalletActivity.openWalletQRAlert(getContext(), fragment.getCurrentAccount(), profileCard.address, false, !showSendMoney ? null : () -> {
-                    afterDismiss = () -> fragment.presentFragment(new WalletSendEnterAmount(fragment.getCurrentAccount(), profileCard.address));
+                    afterDismiss = () -> fragment.presentFragment(LocalProfile.isEnabled(fragment.getCurrentAccount())
+                            ? new WalletSendEnterAmount(fragment.getCurrentAccount(), profileUser, profileCard.address)
+                            : new WalletSendEnterAmount(fragment.getCurrentAccount(), profileCard.address));
                     dismiss();
                 }, fragment.getResourceProvider());
             }
@@ -262,6 +267,11 @@ public class ProfileWalletCardDialog extends Dialog {
             } else if (showHowItWorks) {
                 afterDismiss = () -> WalletActivity.openWalletHowItWorksAlert(fragment.getContext(), fragment.getResourceProvider());
             } else {
+                if (LocalProfile.isEnabled(fragment.getCurrentAccount())) {
+                    afterDismiss = () -> fragment.presentFragment(new WalletSendEnterAmount(fragment.getCurrentAccount(), profileUser, profileCard.address));
+                    dismiss();
+                    return;
+                }
                 if (!showSendMoney || TextUtils.isEmpty(profileCard.address)) return;
                 afterDismiss = () -> fragment.presentFragment(new WalletSendEnterAmount(fragment.getCurrentAccount(), profileCard.address));
             }

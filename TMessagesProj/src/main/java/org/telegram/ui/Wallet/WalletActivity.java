@@ -76,6 +76,7 @@ import androidx.recyclerview.widget.SnapHelper;
 import com.google.zxing.EncodeHintType;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
@@ -711,6 +712,10 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         sendButton.setOnClickListener(v -> {
             final GramWallet wallet = GramWallet.getInstance(currentAccount);
             if (sendButton.isLoading()) return;
+            if (LocalProfile.isEnabled(currentAccount)) {
+                presentFragment(new WalletSendSelectSender());
+                return;
+            }
             sendButton.setLoading(true);
             wallet.makeSureSecretPhraseBackedUpLocally(false, false, error -> {
                 sendButton.setLoading(false);
@@ -1886,6 +1891,11 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
     }
 
     public static void openOnramp(int currentAccount, long amount, Utilities.Callback<String> whenDone) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            LocalProfile.showBlocked(currentAccount);
+            if (whenDone != null) whenDone.run(null);
+            return;
+        }
         final GramWallet wallet = GramWallet.getInstance(currentAccount);
         wallet.whenReady(() -> {
             final ConnectionsManager connectionsManager = ConnectionsManager.getInstance(currentAccount);
@@ -3460,14 +3470,16 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
     private void update() {
         final GramWallet wallet = GramWallet.getInstance(currentAccount);
         updateWalletTopPanel();
-        sendButton.setEnabled(wallet.isReady() && wallet.canSend());
-        if (!wallet.isReady()) {
+        boolean local = LocalProfile.isEnabled(currentAccount);
+        sendButton.setEnabled(local || wallet.isReady() && wallet.canSend());
+        if (!local && !wallet.isReady()) {
             balanceView.setText(loading(0));
             usdBalanceView.setText(loading(1));
             return;
         }
 
         updateBalance(wallet.getBalance());
+        if (local && card != null) card.update(wallet);
         if (nftsList != null && !nftsList.isLoaded() && !nftsList.isLoading() && nftsList.getError() == null) {
             nftsList.load();
         }

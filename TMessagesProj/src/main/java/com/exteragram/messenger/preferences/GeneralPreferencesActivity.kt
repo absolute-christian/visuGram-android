@@ -25,6 +25,7 @@ import com.exteragram.messenger.translator.TranslatorUtils
 import com.exteragram.messenger.utils.addIf
 import com.exteragram.messenger.utils.text.ZalgoFilter
 import org.telegram.messenger.AndroidUtilities
+import org.telegram.messenger.LocalProfile
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.LocaleController.getString
 import org.telegram.messenger.MessagesController
@@ -67,7 +68,8 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
         HIDE_ARCHIVE_FOLDER,
         ARCHIVE_ON_PULL,
         DISABLE_UNARCHIVE_SWIPE,
-        DISABLE_NOTIFICATION_DELAY;
+        DISABLE_NOTIFICATION_DELAY,
+        LOCAL_PROFILE;
 
         val id: Int = ordinal + 1
     }
@@ -132,6 +134,7 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
         items.add(UItem.asShadow(customSavePathInfo))
 
         items.add(UItem.asHeader(getString(R.string.MainTabsProfile)))
+        items.add(uCheck(GeneralItem.LOCAL_PROFILE, getString(R.string.LocalProfileSetting), LocalProfile.isEnabled(currentAccount)))
         items.add(uCheck(GeneralItem.RELATIVE_LAST_SEEN, getString(R.string.RelativeLastSeen), relativeLastSeen, LocaleController.formatDateOnline(fiveMinutesAgo.toLong(), null, BooleanArray(1)), linkAlias = "relativeLastSeen", multiline = false))
         items.add(uCheck(GeneralItem.HIDE_PHONE_NUMBER, getString(R.string.HidePhoneNumber), hidePhoneNumber, linkAlias = "hidePhoneNumber"))
         items.add(uButton(GeneralItem.DEFAULT_PROFILE_TAB, getString(R.string.DefaultProfileTab), value = profileTabs[defaultProfileTab.ordinal], linkAlias = "defaultProfileTab"))
@@ -149,6 +152,8 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
         if (item.id <= 0 || item.id > GeneralItem.entries.size) return
         val clickedItem = GeneralItem.entries[item.id - 1]
         when (clickedItem) {
+            GeneralItem.LOCAL_PROFILE ->
+                toggleBooleanSettingAndRefresh(item) { LocalProfile.setEnabled(currentAccount, it) }
             GeneralItem.SHOW_TRANSLATE_BUTTON -> {
                 toggleBooleanSettingAndRefresh(item) { enabled -> messagesController.translateController.isContextTranslateEnabled = enabled }
                 handleContextTranslateClick()

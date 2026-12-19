@@ -22,6 +22,7 @@ import static org.telegram.ui.Stars.StarsIntroActivity.replaceStarsWithPlain;
 import static org.telegram.ui.Stars.StarsIntroActivity.setGiftImage;
 import static org.telegram.ui.bots.AffiliateProgramFragment.percents;
 
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.FileLog;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
@@ -250,6 +251,18 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     private boolean myProfile;
     private TL_stars.SavedStarGift savedStarGift;
+    private boolean localHistory;
+
+    public StarGiftSheet setLocalHistory(TL_stars.SavedStarGift event) {
+        localHistory = true;
+        set(event, null);
+        topView.setShowOptions(false);
+        button.setFilled(true);
+        button.setSubText(null, false);
+        button.setText(getString(R.string.OK), false);
+        button.setOnClickListener(v -> dismiss());
+        return this;
+    }
     private StarsController.IGiftsList giftsList;
 
     private MessageObject messageObject;
@@ -988,6 +1001,21 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 //                }, 250);
 //                return;
 //            }
+            if (LocalGifts.isLocal(savedStarGift)) {
+                LocalGifts.craft(currentAccount, dialogId, gifts, topView.craftTopView.getGiftsSuccessChance(), result -> {
+                    if (result == null) {
+                        whenDone.run(null, null);
+                    } else {
+                        whenDone.run(result.gift, () -> {
+                            nextButtonCrafting = true;
+                            set(result, giftsList);
+                            switchPage(PAGE_INFO, true);
+                            if (fireworksOverlay != null) fireworksOverlay.start(true);
+                        });
+                    }
+                }, onError);
+                return;
+            }
             final TL_stars.craftStarGift req = new TL_stars.craftStarGift();
             for (TL_stars.StarGift gift : gifts) {
                 final TL_stars.TL_inputSavedStarGiftSlug i = new TL_stars.TL_inputSavedStarGiftSlug();
@@ -1053,12 +1081,12 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             });
         });
         if (giftsToCraft == null) {
-            giftsToCraft = new ResaleGiftsFragment.SelectGiftSheet.State(currentAccount, giftUnique.gift_id);
+            giftsToCraft = new ResaleGiftsFragment.SelectGiftSheet.State(currentAccount, giftUnique.gift_id, LocalGifts.isLocal(savedStarGift));
             giftsToCraft.attach();
         }
         topView.craftTopView.setOnAddGift((onGift, first) -> {
             if (giftsToCraft == null) {
-                giftsToCraft = new ResaleGiftsFragment.SelectGiftSheet.State(currentAccount, giftUnique.gift_id);
+                giftsToCraft = new ResaleGiftsFragment.SelectGiftSheet.State(currentAccount, giftUnique.gift_id, LocalGifts.isLocal(savedStarGift));
                 giftsToCraft.attach();
             }
             final HashSet<Long> ids = new HashSet<>();
@@ -1100,6 +1128,13 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         container.getLocationInWindow(containerLocation);
         final ItemOptions options = ItemOptions.makeOptions(container, resourcesProvider, btn)
             .addIf(getUniqueGift() != null && isMineWithActions(currentAccount, DialogObject.getPeerDialogId(getUniqueGift().owner_id)) && giftsList instanceof StarsController.GiftsList && savedStarGift != null && getInputStarGift() != null, (savedStarGift != null && savedStarGift.pinned_to_top) ? R.drawable.msg_unpin : R.drawable.msg_pin, getString((savedStarGift != null && savedStarGift.pinned_to_top) ? R.string.Gift2Unpin : R.string.Gift2Pin), () -> {
+                if (LocalGifts.isLocal(savedStarGift)) {
+                    savedStarGift.pinned_to_top = !savedStarGift.pinned_to_top;
+                    if (savedStarGift.pinned_to_top) savedStarGift.unsaved = false;
+                    LocalGifts.update(currentAccount, dialogId, savedStarGift, false);
+                    set(savedStarGift, giftsList);
+                    return;
+                }
                 if (savedStarGift.unsaved) {
                     savedStarGift.unsaved = false;
                     final StarsController.GiftsCollections collections = StarsController.getInstance(currentAccount).getProfileGiftCollectionsList(dialogId, false);
@@ -1220,7 +1255,8 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     private ColoredImageSpan lockSpan;
     private boolean shownWearInfo;
     private void onWearPressed(View v) {
-        if (UserConfig.getInstance(currentAccount).isPremium() && (isWorn(currentAccount, getUniqueGift()) || shownWearInfo)) {
+        if ((UserConfig.getInstance(currentAccount).isPremium() || LocalGifts.isLocal(savedStarGift))
+                && (isWorn(currentAccount, getUniqueGift()) || shownWearInfo)) {
             toggleWear();
             return;
         }
@@ -1230,7 +1266,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         final String product = gift.title + " #" + LocaleController.formatNumber(gift.num, ',');
         wearTitle.setText(LocaleController.formatString(R.string.Gift2WearTitle, product));
         SpannableStringBuilder buttonText = new SpannableStringBuilder(getString(R.string.Gift2WearStart));
-        if (!UserConfig.getInstance(currentAccount).isPremium()) {
+        if (!UserConfig.getInstance(currentAccount).isPremium() && !LocalGifts.isLocal(gift)) {
             buttonText.append(" l");
             if (lockSpan == null) {
                 lockSpan = new ColoredImageSpan(R.drawable.msg_mini_lock3);
@@ -1275,6 +1311,10 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     public static boolean isWorn(int currentAccount, TL_stars.TL_starGiftUnique gift) {
         if (gift == null) return false;
+        if (LocalGifts.isLocal(gift)) {
+            TLRPC.TL_emojiStatusCollectible status = LocalGifts.profileStatus(currentAccount, DialogObject.getPeerDialogId(gift.owner_id));
+            return status != null && status.collectible_id == gift.id;
+        }
         final long dialogId = gift.owner_id != null ? DialogObject.getPeerDialogId(gift.owner_id) : DialogObject.getPeerDialogId(gift.host_id);
         if (dialogId == 0) return false;
         if (dialogId > 0) {
@@ -1301,7 +1341,10 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         if (gift == null) return;
         MessagesController.getGlobalMainSettings().edit().putInt("statusgiftpage", 3).apply();
         final boolean worn = !isWorn(currentAccount, getUniqueGift());
-        if (isWorn(currentAccount, getUniqueGift())) {
+        if (LocalGifts.isLocal(gift)) {
+            if (!LocalProfile.isEnabled(currentAccount) || DialogObject.getPeerDialogId(gift.owner_id) != UserConfig.getInstance(currentAccount).getClientUserId()) return;
+            LocalGifts.setProfileGift(currentAccount, worn ? gift.id : 0);
+        } else if (isWorn(currentAccount, getUniqueGift())) {
             MessagesController.getInstance(currentAccount).updateEmojiStatus(getDialogId(), new TLRPC.TL_emojiStatusEmpty(), null);
         } else {
             final long did = getDialogId();
@@ -1399,6 +1442,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             shareAlert.dismiss();
         }
         final String link = getLink();
+        if (link == null && LocalGifts.isLocal(savedStarGift)) return;
         shareAlert = new ShareAlert(getContext(), null, null, null, link, null, false, link, null, false, false, true, null, resourcesProvider) {
             { includeStoryFromMessage = true; }
 
@@ -1446,10 +1490,33 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         shareAlert.show();
     }
 
+    private void applyLocalResalePrice(AmountUtils.Amount price) {
+        final TL_stars.TL_starGiftUnique gift = getUniqueGift();
+        if (gift == null) return;
+        if (price == null) {
+            gift.resale_ton_only = false;
+            gift.resell_amount = null;
+            topView.setResellPrice(AmountUtils.Amount.fromNano(0, AmountUtils.Currency.STARS));
+        } else {
+            gift.resale_ton_only = price.currency == AmountUtils.Currency.TON;
+            gift.resell_amount = new ArrayList<>();
+            gift.resell_amount.add(price.convertTo(AmountUtils.Currency.STARS).toTl());
+            gift.resell_amount.add(price.convertTo(AmountUtils.Currency.TON).toTl());
+            topView.setResellPrice(price);
+        }
+        LocalGifts.update(currentAccount, dialogId, savedStarGift, false);
+        if (onGiftUpdatedListener != null) onGiftUpdatedListener.run();
+    }
+
     public void onUpdatePriceClick(View btn) {
         final TL_stars.TL_starGiftUnique gift = getUniqueGift();
         if (gift == null) return;
         StarsIntroActivity.showGiftResellPriceSheet(getContext(), currentAccount, gift, null, (price, done) -> {
+            if (LocalGifts.isLocal(savedStarGift)) {
+                applyLocalResalePrice(price);
+                if (done != null) done.run();
+                return;
+            }
             final TL_stars.StarsAmount tlAmount = price.toTl();
             final TL_stars.updateStarGiftPrice req = new TL_stars.updateStarGiftPrice();
             req.stargift = getInputStarGift();
@@ -1495,6 +1562,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                 .setTitle(formatString(R.string.Gift2UnlistTitle, getGiftName()))
                 .setMessage(getString(R.string.Gift2UnlistText))
                 .setPositiveButton(getString(R.string.Gift2ActionUnlist), (d, w) -> {
+                    if (LocalGifts.isLocal(savedStarGift)) {
+                        applyLocalResalePrice(null);
+                        d.dismiss();
+                        return;
+                    }
                     final Browser.Progress progress = d.makeButtonLoading(AlertDialog.BUTTON_POSITIVE);
                     progress.init();
                     final TL_stars.updateStarGiftPrice req = new TL_stars.updateStarGiftPrice();
@@ -1540,6 +1612,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                 return;
             }
             StarsIntroActivity.showGiftResellPriceSheet(getContext(), currentAccount, (price, done) -> {
+                if (LocalGifts.isLocal(savedStarGift)) {
+                    applyLocalResalePrice(price);
+                    if (done != null) done.run();
+                    return;
+                }
                 final TL_stars.StarsAmount tlAmount = price.toTl();
                 final TL_stars.updateStarGiftPrice req = new TL_stars.updateStarGiftPrice();
                 req.stargift = getInputStarGift();
@@ -4559,7 +4636,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         } else if (rolling && roller == null) {
             roller = new Roller(topView);
         }
-        final boolean withActions = walletTransaction == null;
+        final boolean withActions = walletTransaction == null && !localHistory;
         topView.setGift(gift, withActions && isMineWithActions(currentAccount, owner_id), withActions && isMineWithActions(currentAccount, host_id), isWorn(currentAccount, getUniqueGift()), getLink() != null, rolling);
         topView.setShowOptions(false);
         if (walletCollectible != null) {
@@ -5027,7 +5104,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             return this;
         }
 
-        this.myProfile = isMine(currentAccount, dialogId);
+        this.myProfile = !localHistory && isMine(currentAccount, dialogId);
         this.savedStarGift = savedStarGift;
         this.giftsList = list;
         this.messageObject = null;
@@ -5293,7 +5370,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     public boolean showCraft() {
         final TL_stars.TL_starGiftUnique gift = getUniqueGift();
-        if (gift == null || gift.crafted) return false;
+        if (gift == null || gift.crafted || LocalGifts.isLocal(savedStarGift) && gift.resell_amount != null) return false;
         if (!isMineWithActions(currentAccount, DialogObject.getPeerDialogId(gift.owner_id))) return false;
         if (messageObject != null) {
             if (messageObject.messageOwner == null) return false;
@@ -5774,7 +5851,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     private String getLink() {
         final TL_stars.StarGift starGift = getGift();
-        if (starGift instanceof TL_stars.TL_starGiftUnique && starGift.slug != null) {
+        if (starGift instanceof TL_stars.TL_starGiftUnique && !LocalGifts.isLocal(starGift) && starGift.slug != null) {
             return MessagesController.getInstance(currentAccount).linkPrefix + "/nft/" + starGift.slug;
         }
         return null;
@@ -5892,6 +5969,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             .setTitle(getString(R.string.Gift2ConvertTitle))
             .setMessage(AndroidUtilities.replaceTags(formatPluralString("Gift2ConvertText2", withinDays, UserObject.isService(fromId) || fromId == UserObject.ANONYMOUS ? getString(R.string.StarsTransactionHidden) : DialogObject.getShortName(fromId), formatPluralStringComma("Gift2ConvertStars", (int) convert_stars))))
             .setPositiveButton(getString(R.string.Gift2ConvertButton), (di, w) -> {
+                if (LocalGifts.isLocal(savedStarGift)) {
+                    LocalGifts.convert(currentAccount, dialogId, savedStarGift);
+                    dismiss();
+                    return;
+                }
                 final AlertDialog progressDialog = new AlertDialog(ApplicationLoader.applicationContext, AlertDialog.ALERT_TYPE_SPINNER);
                 progressDialog.showDelayed(500);
                 final TL_stars.convertStarGift req = new TL_stars.convertStarGift();
@@ -6002,6 +6084,12 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             .setTitle(getString(R.string.Gift2DeleteOption))
             .setMessage(getString(R.string.Gift2DeleteText))
             .setPositiveButton(getString(R.string.Delete), (d, w) -> {
+                if (LocalGifts.isLocal(savedStarGift)) {
+                    LocalGifts.update(currentAccount, dialogId, savedStarGift, true);
+                    d.dismiss();
+                    dismiss();
+                    return;
+                }
                 final Browser.Progress progress = d.makeButtonLoading(AlertDialog.BUTTON_POSITIVE);
                 progress.init();
                 final TL_stars.deleteStarGift req = new TL_stars.deleteStarGift();
@@ -6064,6 +6152,13 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     private void toggleShow() {
         if (button.isLoading()) return;
+        if (LocalGifts.isLocal(savedStarGift)) {
+            savedStarGift.unsaved = !savedStarGift.unsaved;
+            if (savedStarGift.unsaved) savedStarGift.pinned_to_top = false;
+            LocalGifts.update(currentAccount, dialogId, savedStarGift, false);
+            set(savedStarGift, giftsList);
+            return;
+        }
 
         final boolean saved;
         final TLRPC.Document sticker;
@@ -6290,6 +6385,15 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     private boolean requesting_upgrade_form;
     private TLRPC.PaymentForm upgrade_form;
     private void openUpgrade() {
+        if (LocalGifts.isLocal(savedStarGift)) {
+            LocalGifts.selectTraits(getContext(), resourcesProvider, currentAccount, savedStarGift.gift, selected -> {
+                if (LocalGifts.upgrade(currentAccount, dialogId, savedStarGift, selected)) {
+                    set(savedStarGift, giftsList);
+                    if (fireworksOverlay != null) fireworksOverlay.start(true);
+                }
+            }, () -> {});
+            return;
+        }
         if (currentHintView != null) {
             currentHintView.hide();
             currentHintView = null;
@@ -7753,6 +7857,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     private TL_stars.InputSavedStarGift getInputStarGift() {
+        if (localHistory) return null;
         if (dialogId < 0) {
             final TL_stars.TL_inputSavedStarGiftChat stargift = new TL_stars.TL_inputSavedStarGiftChat();
             stargift.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
@@ -7813,6 +7918,18 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     public void doTransfer(long dialogId, Utilities.Callback<TLRPC.TL_error> done) {
+        if (LocalGifts.isLocal(savedStarGift)) {
+            if (LocalGifts.transfer(currentAccount, this.dialogId, dialogId, savedStarGift)) {
+                if (done != null) done.run(null);
+                dismiss();
+            } else {
+                TLRPC.TL_error error = new TLRPC.TL_error();
+                error.code = 400;
+                error.text = "STARGIFT_TRANSFER_UNAVAILABLE";
+                if (done != null) done.run(error);
+            }
+            return;
+        }
         final long transfer_stars;
         final TL_stars.InputSavedStarGift inputStarGift = getInputStarGift();
         final long fromDialogId;

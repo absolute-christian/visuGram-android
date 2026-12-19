@@ -40,6 +40,7 @@ import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FileRefController;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -261,6 +262,9 @@ public class StarsController {
                 }
             }));
         }
+        if (!ton && LocalProfile.isEnabled(currentAccount)) {
+            return TL_stars.StarsAmount.ofStars(LocalProfile.stars(currentAccount));
+        }
         if (withMinus && minus > 0) {
             AmountUtils.Amount b = AmountUtils.Amount.ofSafe(balance);
             return AmountUtils.Amount.fromDecimal(Math.max(0, b.asDecimal() - minus), b.currency).toTl();
@@ -303,7 +307,7 @@ public class StarsController {
     }
 
     public boolean balanceAvailable() {
-        return balanceLoaded;
+        return balanceLoaded || !ton && LocalProfile.isEnabled(currentAccount);
     }
 
     private boolean optionsLoading, optionsLoaded;
@@ -791,6 +795,11 @@ public class StarsController {
         Utilities.Callback2<Boolean, String> whenDone,
         TLRPC.InputPeer purposePeer
     ) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            LocalProfile.showBlocked(currentAccount);
+            if (whenDone != null) whenDone.run(false, null);
+            return;
+        }
         if (activity == null) {
             return;
         }
@@ -928,6 +937,11 @@ public class StarsController {
     }
 
     public void buyGift(Activity activity, TL_stars.TL_starsGiftOption option, long user_id, Utilities.Callback2<Boolean, String> whenDone) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            LocalProfile.showBlocked(currentAccount);
+            if (whenDone != null) whenDone.run(false, null);
+            return;
+        }
         if (activity == null) {
             return;
         }
@@ -1077,6 +1091,11 @@ public class StarsController {
             boolean withAdditionPrize, String prizeDescription,
             Utilities.Callback2<Boolean, String> whenDone
     ) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            LocalProfile.showBlocked(currentAccount);
+            if (whenDone != null) whenDone.run(false, null);
+            return;
+        }
         if (activity == null) {
             return;
         }
@@ -1473,6 +1492,11 @@ public class StarsController {
     }
 
     public void payAfterConfirmed(MessageObject messageObject, TLRPC.InputInvoice inputInvoice, TLRPC.TL_payments_paymentFormStars form, Utilities.Callback<Boolean> whenDone) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            LocalProfile.showBlocked(currentAccount);
+            if (whenDone != null) whenDone.run(false);
+            return;
+        }
         if (form == null) {
             return;
         }
@@ -1617,6 +1641,11 @@ public class StarsController {
     }
 
     private void payAfterConfirmed(String hash, TLRPC.ChatInvite chatInvite, Utilities.Callback2<Long, Boolean> whenDone) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            LocalProfile.showBlocked(currentAccount);
+            if (whenDone != null) whenDone.run(0L, false);
+            return;
+        }
         if (chatInvite == null || chatInvite.subscription_pricing == null) {
             return;
         }
@@ -2474,6 +2503,11 @@ public class StarsController {
     }
 
     public void buyPremiumGift(long dialogId, Object option, TLRPC.TL_textWithEntities text, Utilities.Callback2<Boolean, String> whenDone) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            LocalProfile.showBlocked(currentAccount);
+            if (whenDone != null) whenDone.run(false, null);
+            return;
+        }
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2645,7 +2679,36 @@ public class StarsController {
         }));
     }
 
+    private void showLocalGiftSent(long dialogId) {
+        final LaunchActivity activity = LaunchActivity.instance;
+        if (activity != null && activity.getFireworksOverlay() != null) {
+            activity.getFireworksOverlay().start(true);
+        }
+        if (dialogId <= 0 || dialogId == UserConfig.getInstance(currentAccount).getClientUserId()) return;
+        final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
+        if (fragment == null || fragment.getCurrentAccount() != currentAccount
+                || fragment instanceof ChatActivity && ((ChatActivity) fragment).getDialogId() == dialogId) return;
+        final ChatActivity chat = ChatActivity.of(dialogId);
+        chat.setCurrentAccount(currentAccount);
+        fragment.presentFragment(chat);
+    }
+
     public void buyStarGift(TL_stars.StarGift gift, boolean anonymous, boolean upgraded, long dialogId, TLRPC.TL_textWithEntities text, Utilities.Callback2<Boolean, String> whenDone) {
+        if (LocalProfile.isEnabled(currentAccount) && gift != null) {
+            final Utilities.Callback<StarGiftPreviewSheet.Attributes> save = traits -> {
+                long price = gift.stars + (upgraded ? gift.upgrade_stars : 0);
+                boolean success = LocalGifts.save(currentAccount, dialogId, gift, text, anonymous, traits, price, 0) != null;
+                if (whenDone != null) whenDone.run(success, null);
+                if (success) showLocalGiftSent(dialogId);
+            };
+            if (upgraded && dialogId == UserConfig.getInstance(currentAccount).getClientUserId() && LaunchActivity.instance != null) {
+                LocalGifts.selectTraits(LaunchActivity.instance, getResourceProvider(), currentAccount, gift, save,
+                        () -> { if (whenDone != null) whenDone.run(false, null); });
+            } else {
+                save.run(null);
+            }
+            return;
+        }
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2893,6 +2956,14 @@ public class StarsController {
     }
 
     public void buyResellingGift(TLRPC.TL_payments_paymentFormStarGift form, TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback2<Boolean, String> whenDone) {
+        if (LocalProfile.isEnabled(currentAccount) && gift != null) {
+            long price = form != null ? getFormStarsPrice(form) : 0;
+            boolean success = form != null && LocalGifts.save(currentAccount, dialogId, gift, message, hideMyName, null,
+                    ton ? 0 : price, ton ? price : 0) != null;
+            if (whenDone != null) whenDone.run(success, success ? null : "BALANCE_TOO_LOW");
+            if (success) showLocalGiftSent(dialogId);
+            return;
+        }
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -3006,6 +3077,14 @@ public class StarsController {
 
     public final LongSparseArray<GiftsCollections> giftCollections = new LongSparseArray<>();
     public final LongSparseArray<GiftsList> giftLists = new LongSparseArray<>();
+    public void refreshLocalGiftLists() {
+        for (int i = 0; i < giftLists.size(); i++) {
+            GiftsList list = giftLists.valueAt(i);
+            list.refreshLocalGifts();
+            list.notifyUpdate();
+        }
+    }
+
     public GiftsList getProfileGiftsList(long dialogId) {
         return getProfileGiftsList(dialogId, true);
     }
@@ -3666,7 +3745,15 @@ public class StarsController {
         public int totalCount;
 
         public int getTotalCount() {
-            return totalCount;
+            return totalCount + localGiftCount();
+        }
+
+        private int localGiftCount() {
+            int count = 0;
+            for (TL_stars.SavedStarGift gift : gifts) {
+                if (LocalGifts.isLocal(gift)) count++;
+            }
+            return count;
         }
 
         public int getLoadedCount() {
@@ -3702,10 +3789,32 @@ public class StarsController {
             craftingGiftId = gift_id;
         }
 
+        public void refreshLocalGifts() {
+            gifts.removeIf(LocalGifts::isLocal);
+            if (isCollection) return;
+            final long peer = dialogId == 0 ? UserConfig.getInstance(currentAccount).getClientUserId() : dialogId;
+            int position = 0;
+            ArrayList<TL_stars.SavedStarGift> localGifts = LocalGifts.get(currentAccount, peer);
+            localGifts.sort((first, second) -> Boolean.compare(second.pinned_to_top, first.pinned_to_top));
+            for (TL_stars.SavedStarGift gift : localGifts) {
+                if (craftingGiftId != 0 && !LocalGifts.canCraftPart(gift, craftingGiftId, ConnectionsManager.getInstance(currentAccount).getCurrentTime())) continue;
+                if (gift.unsaved && (peer != UserConfig.getInstance(currentAccount).getClientUserId() || !isInclude_hidden())
+                        || !gift.unsaved && !isInclude_displayed()) continue;
+                if (gift.gift instanceof TL_stars.TL_starGiftUnique ? !isInclude_unique()
+                        : gift.can_upgrade ? !isInclude_upgradable()
+                        : gift.gift.limited ? !isInclude_limited() : !isInclude_unlimited()) continue;
+                if (!gift.pinned_to_top) {
+                    while (position < gifts.size() && gifts.get(position).pinned_to_top) position++;
+                }
+                gifts.add(position++, gift);
+            }
+        }
+
         public void load() {
             if (loading || endReached) return;
 
             boolean first = lastOffset == null;
+            if (first) refreshLocalGifts();
             loading = true;
             final TLObject request;
             if (craftingGiftId != 0) {
@@ -3754,10 +3863,11 @@ public class StarsController {
                     lastOffset = rez.next_offset;
                     totalCount = rez.count;
                     chat_notifications_enabled = (rez.flags & 2) != 0 ? rez.chat_notifications_enabled : null;
-                    endReached = gifts.size() > totalCount || lastOffset == null;
+                    endReached = gifts.size() > totalCount + localGiftCount() || lastOffset == null;
                 } else {
                     endReached = true;
                 }
+                refreshLocalGifts();
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starUserGiftsLoaded, dialogId, GiftsList.this);
             }));
         }
@@ -3811,7 +3921,7 @@ public class StarsController {
         }
 
         public int getCount() {
-            return totalCount;
+            return getTotalCount();
         }
 
         public ArrayList<TL_stars.SavedStarGift> getPinned() {
@@ -3861,6 +3971,15 @@ public class StarsController {
 
         public boolean togglePinned(TL_stars.SavedStarGift gift, boolean pin, boolean fixLimit) {
             if (gift == null) {
+                return false;
+            }
+            if (LocalGifts.isLocal(gift)) {
+                if (pin && !gift.pinned_to_top && getPinned().size() >= MessagesController.getInstance(currentAccount).stargiftsPinnedToTopLimit) {
+                    return true;
+                }
+                gift.pinned_to_top = pin;
+                if (pin) gift.unsaved = false;
+                LocalGifts.update(currentAccount, dialogId, gift, false);
                 return false;
             }
             boolean hitLimit = false;
@@ -3929,6 +4048,10 @@ public class StarsController {
         }
 
         public void sendPinnedOrder() {
+            if (LocalProfile.isEnabled(currentAccount)) {
+                if (!isCollection) LocalGifts.reorderPinned(currentAccount, dialogId, getPinned());
+                return;
+            }
             if (isCollection) {
                 final TL_stars.updateStarGiftCollection req = new TL_stars.updateStarGiftCollection();
                 req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);

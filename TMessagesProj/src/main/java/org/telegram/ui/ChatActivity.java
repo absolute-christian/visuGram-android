@@ -262,6 +262,7 @@ import org.telegram.messenger.voip.VoIPService;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_bots;
 import org.telegram.tgnet.tl.TL_keyboard;
@@ -373,6 +374,7 @@ import org.telegram.ui.Components.voip.CellFlickerDrawable;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Delegates.ChatActivityMemberRequestsDelegate;
 import org.telegram.ui.Gifts.GiftSheet;
+import org.telegram.ui.Stars.LocalGifts;
 import org.telegram.ui.Stars.StarReactionsOverlay;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -3238,6 +3240,7 @@ public class ChatActivity extends BaseFragment implements
             observersGroup.add(NotificationCenter.didReceiveNewMessages);
         }
         if (chatMode == 0) {
+            observersGroup.add(NotificationCenter.localGiftsChanged);
             observersGroup.add(NotificationCenter.didLoadSponsoredMessages);
         }
         observersGroup
@@ -20582,7 +20585,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private int getMessageType(MessageObject messageObject) {
-        if (messageObject == null) {
+        if (messageObject == null || LocalGifts.isLocal(messageObject)) {
             return -1;
         }
         if (currentEncryptedChat == null) {
@@ -24270,10 +24273,39 @@ public class ChatActivity extends BaseFragment implements
         if (isFeedSearch()) {
             feedIntegration().onMessagesLoaded();
         }
+        if (forwardEndReached[0]) {
+            updateLocalGiftMessages();
+        }
+    }
+
+    private void updateLocalGiftMessages() {
+        if (chatMode != MODE_DEFAULT || dialog_id == 0 || currentEncryptedChat != null || isThreadChat() || isFeedSearch()) return;
+        ArrayList<TL_stars.SavedStarGift> gifts = LocalGifts.history(currentAccount, dialog_id);
+        ArrayList<Integer> remove = new ArrayList<>();
+        for (MessageObject existing : messages) {
+            if (LocalGifts.isLocal(existing) && gifts.stream().noneMatch(gift -> gift.msg_id == existing.getId())) {
+                remove.add(existing.getId());
+            }
+        }
+        if (!remove.isEmpty()) {
+            processDeletedMessages(remove, ChatObject.isChannel(currentChat) ? -dialog_id : 0, false);
+        }
+        if (!forwardEndReached[0] || chatAdapter == null) return;
+        ArrayList<MessageObject> additions = new ArrayList<>();
+        for (int i = gifts.size() - 1; i >= 0; i--) {
+            final TL_stars.SavedStarGift gift = gifts.get(i);
+            if (messagesDict[0].get(gift.msg_id) == null) {
+                additions.add(LocalGifts.asMessage(currentAccount, dialog_id, gift));
+            }
+        }
+        if (!additions.isEmpty()) processNewMessages(additions, false);
     }
 
     private void didReceivedNotification2(int id, int account, final Object... args) {
-        if (id == NotificationCenter.invalidateMotionBackground) {
+        if (id == NotificationCenter.localGiftsChanged) {
+            long peer = (long) args[0];
+            if (peer == 0 || peer == dialog_id) updateLocalGiftMessages();
+        } else if (id == NotificationCenter.invalidateMotionBackground) {
             if (chatListView != null) {
                 chatListView.invalidateViews();
             }

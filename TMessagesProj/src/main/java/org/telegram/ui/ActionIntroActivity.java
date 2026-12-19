@@ -37,6 +37,7 @@ import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.PhoneFormat.PhoneFormat;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
@@ -116,6 +117,12 @@ public class ActionIntroActivity extends BaseFragment implements LocationControl
     public ActionIntroActivity(@ActionType int type) {
         super();
         currentType = type;
+    }
+
+    @Override
+    public boolean onFragmentCreate() {
+        return (currentType != ACTION_TYPE_CHANGE_PHONE_NUMBER || !LocalProfile.isEnabled(currentAccount))
+                && super.onFragmentCreate();
     }
 
     @Override

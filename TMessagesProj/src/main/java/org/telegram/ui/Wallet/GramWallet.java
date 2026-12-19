@@ -17,6 +17,7 @@ import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
@@ -256,6 +257,9 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
     }
 
     public long getBalance() {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            return LocalProfile.balance(currentAccount);
+        }
         if (!(state instanceof TL_wallet.TL_walletState)) return 0;
         final TL_wallet.TL_walletState state = (TL_wallet.TL_walletState) this.state;
         return state.balance;
@@ -1658,6 +1662,13 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
     private void send(TLRPC.User user, String address, long amount, String comment, byte[] comment_recipient_public_key,
                       TL_wallet.nftItem collectible, String domain, Utilities.Callback<String> whenSent,
                       Utilities.Callback<TL_wallet.walletTransaction> whenQueued, GramWalletTonConnect.Transaction raw) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            LocalProfile.showBlocked(currentAccount);
+            if (whenSent != null) {
+                whenSent.run(LocaleController.getString(R.string.LocalProfilePaymentBlocked));
+            }
+            return;
+        }
         final String sourceAddress = getAddress();
         log("send to " + address + ", amount " + amount + ", when ready...");
         whenReady(() -> {

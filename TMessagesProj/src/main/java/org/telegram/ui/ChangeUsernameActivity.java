@@ -60,6 +60,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
@@ -73,6 +74,7 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_bots;
+import org.telegram.tgnet.tl.TL_fragment;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -125,6 +127,9 @@ public class ChangeUsernameActivity extends BaseFragment {
     private ArrayList<String> loadingUsernames = new ArrayList<>();
 
     private long botId;
+    private boolean collectiblePhone;
+    private boolean localEditor;
+    private boolean checkingCollectible;
 
     private final static int done_button = 1;
 
@@ -176,6 +181,11 @@ public class ChangeUsernameActivity extends BaseFragment {
         this(null);
     }
 
+    public ChangeUsernameActivity(boolean collectiblePhone) {
+        this();
+        this.collectiblePhone = collectiblePhone;
+    }
+
     public ChangeUsernameActivity(Bundle args) {
         super(args);
 
@@ -200,17 +210,23 @@ public class ChangeUsernameActivity extends BaseFragment {
     @Override
     public View createView(Context context) {
         setHasOwnBackground(true);
+        localEditor = botId == 0 && LocalProfile.isEnabled(currentAccount);
 
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        simpleActionBar.setTitle(LocaleController.getString(R.string.Username));
+        simpleActionBar.setTitle(LocaleController.getString(collectiblePhone
+                ? R.string.WalletCollectibleNumber : localEditor ? R.string.WalletCollectibleUsername : R.string.Username));
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
                     finishFragment();
                 } else if (id == done_button) {
-                    sendReorder();
-                    saveName();
+                    if (localEditor) {
+                        saveCollectible();
+                    } else {
+                        sendReorder();
+                        saveName();
+                    }
                 }
             }
         });
@@ -222,7 +238,14 @@ public class ChangeUsernameActivity extends BaseFragment {
             user = getUser();
         }
 
-        if (user != null) {
+        if (localEditor) {
+            if (collectiblePhone) {
+                final String phone = LocalProfile.phone(currentAccount, getUserId());
+                username = phone.startsWith("888") ? phone.substring(3) : "";
+            } else {
+                usernames = LocalProfile.usernames(currentAccount);
+            }
+        } else if (user != null) {
             username = null;
             if (user.usernames != null) {
                 for (int i = 0; i < user.usernames.size(); ++i) {
@@ -292,6 +315,11 @@ public class ChangeUsernameActivity extends BaseFragment {
                             boolean wasActive = username.active;
                             String reqUsername = username.username;
                             boolean reqActive = !username.active;
+                            if (localEditor) {
+                                toggleUsername(position, reqActive);
+                                LocalProfile.setUsernames(currentAccount, usernames);
+                                return;
+                            }
                             TLObject req;
                             if (botId == 0) {
                                 TL_account.toggleUsername toggle = new TL_account.toggleUsername();
@@ -508,7 +536,11 @@ public class ChangeUsernameActivity extends BaseFragment {
                     ignoreCheck = false;
                     break;
                 case VIEW_TYPE_HEADER:
-                    ((HeaderCell) holder.itemView).setText(position == 0 ? LocaleController.getString(botId != 0 ? R.string.BotSetPublicLinkHeader : R.string.SetUsernameHeader) : LocaleController.getString(R.string.UsernamesProfileHeader));
+                    final int header = position != 0 ? R.string.UsernamesProfileHeader
+                            : collectiblePhone ? R.string.WalletCollectibleNumber
+                            : localEditor ? R.string.WalletCollectibleUsername
+                            : botId != 0 ? R.string.BotSetPublicLinkHeader : R.string.SetUsernameHeader;
+                    ((HeaderCell) holder.itemView).setText(LocaleController.getString(header));
                     break;
                 case VIEW_TYPE_USERNAME:
                     TLRPC.TL_username username = usernames.get(position - 4);
@@ -614,6 +646,10 @@ public class ChangeUsernameActivity extends BaseFragment {
             return;
         }
         needReorder = false;
+        if (localEditor) {
+            LocalProfile.setUsernames(currentAccount, this.usernames);
+            return;
+        }
         ArrayList<String> usernames = new ArrayList<>();
         for (int i = 0; i < notEditableUsernames.size(); ++i) {
             if (notEditableUsernames.get(i).active)
@@ -732,6 +768,8 @@ public class ChangeUsernameActivity extends BaseFragment {
                     text.setSpan(new URLSpanNoUnderline("https://fragment.com"), index1, index2 - 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 text1View.setText(text);
+            } else if (localEditor) {
+                text1View.setText(LocaleController.getString(collectiblePhone ? R.string.LocalProfileNumberHelp : R.string.LocalProfileUsernameHelp));
             } else {
                 text1View.setText(AndroidUtilities.replaceTags(LocaleController.getString(R.string.UsernameHelp)));
             }
@@ -794,7 +832,12 @@ public class ChangeUsernameActivity extends BaseFragment {
             field.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
             field.setInputType(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
             field.setImeOptions(EditorInfo.IME_ACTION_DONE);
-            field.setHint(LocaleController.getString(R.string.UsernameLinkPlaceholder));
+            field.setHint(collectiblePhone ? "0000 0000" : LocaleController.getString(R.string.UsernameLinkPlaceholder));
+            if (collectiblePhone) {
+                field.setInputType(InputType.TYPE_CLASS_PHONE);
+            } else if (localEditor) {
+                field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            }
             ThemeBind.cursorColor(field, Theme.key_windowBackgroundWhiteBlackText);
             field.setCursorSize(dp(19));
             field.setCursorWidth(1.5f);
@@ -819,7 +862,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                     String wasUsername = username;
                     username = charSequence == null ? "" : charSequence.toString();
                     updateUsernameCell(wasUsername);
-                    if (ignoreCheck) {
+                    if (ignoreCheck || localEditor) {
                         return;
                     }
                     checkUserName(username, false);
@@ -858,7 +901,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             tme.setLines(1);
             tme.setPadding(0, 0, 0, 0);
             tme.setSingleLine(true);
-            tme.setText(getMessagesController().linkPrefix + "/");
+            tme.setText(collectiblePhone ? "+888 " : localEditor ? "@" : getMessagesController().linkPrefix + "/");
             tme.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
             ThemeBind.textColor(tme, Theme.key_windowBackgroundWhiteBlackText);
             tme.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
@@ -1401,6 +1444,76 @@ public class ChangeUsernameActivity extends BaseFragment {
             AndroidUtilities.runOnUIThread(checkRunnable, 300);
         }
         return true;
+    }
+
+    private void saveCollectible() {
+        if (checkingCollectible || !LocalProfile.isEnabled(currentAccount)) {
+            return;
+        }
+        String value = username.trim();
+        final TL_fragment.TL_getCollectibleInfo request = new TL_fragment.TL_getCollectibleInfo();
+        final String collectible;
+        if (collectiblePhone) {
+            value = value.replace(" ", "").replace("-", "");
+            if (value.startsWith("+888")) value = value.substring(4);
+            if (!value.matches("[0-9]{8}")) {
+                showCollectibleError();
+                return;
+            }
+            collectible = "888" + value;
+            TL_fragment.TL_inputCollectiblePhone input = new TL_fragment.TL_inputCollectiblePhone();
+            input.phone = collectible;
+            request.collectible = input;
+        } else {
+            if (value.isEmpty()) {
+                finishFragment();
+                return;
+            }
+            if (value.startsWith("@")) value = value.substring(1);
+            if (!value.matches("[A-Za-z0-9_]{1,32}")) {
+                showCollectibleError();
+                return;
+            }
+            for (TLRPC.TL_username existing : usernames) {
+                if (value.equalsIgnoreCase(existing.username)) {
+                    showCollectibleError();
+                    return;
+                }
+            }
+            collectible = value;
+            TL_fragment.TL_inputCollectibleUsername input = new TL_fragment.TL_inputCollectibleUsername();
+            input.username = collectible;
+            request.collectible = input;
+        }
+        checkingCollectible = true;
+        final int requestId = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            checkingCollectible = false;
+            if (getParentActivity() == null || !LocalProfile.isEnabled(currentAccount)) return;
+            if (!(response instanceof TL_fragment.TL_collectibleInfo)) {
+                showCollectibleError();
+                return;
+            }
+            if (collectiblePhone) {
+                LocalProfile.setPhone(currentAccount, collectible);
+                finishFragment();
+            } else {
+                TLRPC.TL_username added = new TLRPC.TL_username();
+                added.username = collectible;
+                added.active = true;
+                int activeCount = 0;
+                while (activeCount < usernames.size() && usernames.get(activeCount).active) activeCount++;
+                usernames.add(activeCount, added);
+                LocalProfile.setUsernames(currentAccount, usernames);
+                username = "";
+                adapter.notifyDataSetChanged();
+            }
+        }));
+        getConnectionsManager().bindRequestToGuid(requestId, getClassGuid());
+    }
+
+    private void showCollectibleError() {
+        BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(collectiblePhone
+                ? R.string.LocalProfileNumberHelp : R.string.LocalProfileUsernameHelp)).show();
     }
 
     private void saveName() {

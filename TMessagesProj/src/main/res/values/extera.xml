@@ -12,7 +12,7 @@
 -->
 
 <resources>
-    <string name="exteraAppName" translatable="false">exteraGram</string>
+    <string name="exteraAppName" translatable="false">visuGram</string>
     <string name="Preferences">exteraGram Preferences</string>
 
     <!-- Main Menu -->
@@ -1460,4 +1460,6 @@
     <string name="MessageExportStickerToSavedMessages">Sticker sent to **Saved Messages**.</string>
     <string name="MessageExportStickerToUser">Sticker sent to **%1$s**.</string>
     <string name="MessageExportStickerToChats">Sticker sent to **%1$s**.</string>
+    <string name="VisuGramOwnerBadgeText">^1 owns visuGram</string>
+    <string name="VisuGramOwnerBadgeDescription">visuGram owner</string>
 </resources>

@@ -1,5 +1,6 @@
 package org.telegram.ui.Wallet;
 
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.LocaleController;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
@@ -103,6 +104,14 @@ public class WalletSendSelectSender extends UniversalFragment {
     }
 
     private void selectRecipient(TLRPC.User user, String address) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            if (user == null || collectible != null) {
+                LocalProfile.showBlocked(currentAccount);
+                return;
+            }
+            presentFragment(new WalletSendEnterAmount(currentAccount, user, address));
+            return;
+        }
         if (collectible == null) {
             presentFragment(user != null ? new WalletSendEnterAmount(user) : new WalletSendEnterAmount(address).setRecipientDomain(TextUtils.equals(address, validAddress) ? recipientDomain : null));
             return;

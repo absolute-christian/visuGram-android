@@ -7,7 +7,7 @@
       "component": "DefaultIcon",
       "titleRes": "AppIconDefault",
       "descriptionRes": "AppIconDefaultInfo",
-      "background": "@color/ic_background",
+      "background": "@color/ic_background_visugram",
       "round": true,
       "author": "exteraGram"
     },

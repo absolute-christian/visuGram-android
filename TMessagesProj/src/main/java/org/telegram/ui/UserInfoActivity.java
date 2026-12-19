@@ -33,6 +33,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ContactsController;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -302,6 +303,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private static final int BUTTON_LOCATION = 5;
     private static final int BUTTON_AI = 6;
     private static final int INFO_PHONE = 7;
+    private static final int INFO_COLLECTIBLE_PHONE = 190;
     private static final int INFO_USERNAME = 8;
     private static final int INFO_BIRTHDAY = 9;
     private static final int BUTTON_ADD_ACCOUNT = 10;
@@ -367,7 +369,14 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         items.add(UItem.asHeader(getString(R.string.EditAccountInfoHeader)));
         if (user != null) {
             numberRow = items.size();
-            items.add(SettingsActivity.SettingCell.Factory.of(INFO_PHONE, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_calls, PhoneFormat.getInstance().format("+" + user.phone), getString(R.string.TapToChangePhone)));
+            items.add(SettingsActivity.SettingCell.Factory.of(INFO_PHONE, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_calls, PhoneFormat.getInstance().format("+" + user.phone), getString(LocalProfile.isEnabled(currentAccount) ? R.string.PhoneMobile : R.string.TapToChangePhone)));
+            if (LocalProfile.isEnabled(currentAccount)) {
+                String phone = LocalProfile.phone(currentAccount, user.id);
+                items.add(SettingsActivity.SettingCell.Factory.of(INFO_COLLECTIBLE_PHONE, IconBackgroundColors.GREEN.top,
+                        IconBackgroundColors.GREEN.bottom, R.drawable.settings_calls,
+                        phone.isEmpty() ? "+888" : PhoneFormat.getInstance().format("+" + phone),
+                        getString(R.string.WalletCollectibleNumber)));
+            }
         }
         usernameRow = items.size();
         if (UserObject.getPublicUsername(user) != null) {
@@ -560,8 +569,12 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             presentFragment(new OpeningHoursActivity());
         } else if (item.id == BUTTON_AI) {
             presentFragment(new ChatbotsActivity());
+        } else if (item.id == INFO_COLLECTIBLE_PHONE) {
+            presentFragment(new ChangeUsernameActivity(true));
         } else if (item.id == INFO_PHONE) {
-            presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
+            if (!LocalProfile.isEnabled(currentAccount)) {
+                presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
+            }
         } else if (item.id == INFO_USERNAME) {
             presentFragment(new ChangeUsernameActivity());
         } else if (item.id == BUTTON_LOGOUT) {

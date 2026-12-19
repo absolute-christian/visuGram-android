@@ -1917,7 +1917,13 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
             public final long giftId;
             private final StarsController.GiftsList list;
             private final ResaleGiftsList resaleList;
+            private final boolean localOnly;
             public State(int currentAccount, long gift_id) {
+                this(currentAccount, gift_id, false);
+            }
+
+            public State(int currentAccount, long gift_id, boolean localOnly) {
+                this.localOnly = localOnly;
                 this.currentAccount = currentAccount;
                 this.giftId = gift_id;
                 list = new StarsController.GiftsList(currentAccount, 0, false);
@@ -1937,8 +1943,13 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
             public void attach() {
                 if (attached) return;
                 NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.starUserGiftsLoaded);
-                list.load();
-                resaleList.load();
+                if (localOnly) {
+                    list.refreshLocalGifts();
+                    list.endReached = true;
+                } else {
+                    list.load();
+                    resaleList.load();
+                }
                 attached = true;
             }
             public void detach() {
@@ -2570,7 +2581,7 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
             } else if (giftsEmpty) {
                 items.add(UItem.asCenterShadow(getString(R.string.GiftCraftSelectYourEmpty)));
             }
-            if (state.resaleList.getTotalCount() > 0 || hadResaleGifts) {
+            if (!state.localOnly && (state.resaleList.getTotalCount() > 0 || hadResaleGifts)) {
                 hadResaleGifts = true;
                 items.add(UItem.asAnimatedHeader(-2, getString(R.string.GiftCraftSelectResale)));
                 if (filterScrollView != null) {

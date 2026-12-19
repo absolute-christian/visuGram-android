@@ -263,4 +263,8 @@
     <string name="RemindTodayAt">\'Отправить сегодня в\' HH:mm</string>
     <string name="RemindDayAt">\'Отправить\' d MMM \'в\' HH:mm</string>
     <string name="RemindDayYearAt">\'Напомнить\' d MMM yyyy \'в\' HH:mm</string>
+    <string name="LocalProfileSetting">Локальный профиль</string>
+    <string name="LocalProfilePaymentBlocked">Выключи визуальный режим</string>
+    <string name="LocalProfileNumberHelp">Введите существующий коллекционный номер с Fragment.</string>
+    <string name="LocalProfileUsernameHelp">Введите существующее коллекционное имя с Fragment.</string>
 </resources>

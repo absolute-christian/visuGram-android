@@ -30,6 +30,7 @@ import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.util.Locale;
 
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BillingController;
 import org.telegram.messenger.MessagesController;
@@ -634,7 +635,7 @@ public class WalletCardComponent extends FrameLayout implements NotificationCent
         if (currentWallet.getAddress() != null) {
             setCardNumber(formatAddress(currentWallet.getAddress().toUpperCase()));
         }
-        if (currentWallet.isReady()) {
+        if (currentWallet.isReady() || LocalProfile.isEnabled(currentWallet.currentAccount)) {
             setWalletBalance(currentWallet, currentWallet.getBalance());
         }
     }

@@ -110,6 +110,7 @@ import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorPro
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PeerColorActivity;
 import org.telegram.ui.ProfileActivity;
+import org.telegram.ui.Stars.LocalGifts;
 import org.telegram.ui.Stars.StarGiftSheet;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
@@ -667,7 +668,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
                 return;
             if (list.hasFilters() && list.gifts.size() <= 0 && list.endReached && !list.loading)
                 return;
-            final int spanCount = Math.max(1, list == null || list.totalCount == 0 ? 3 : Math.min(3, list.totalCount));
+            final int spanCount = Math.max(1, list == null || list.getTotalCount() == 0 ? 3 : Math.min(3, list.getTotalCount()));
             if (list != null) {
                 int spanCountLeft = 3;
                 for (TL_stars.SavedStarGift userGift : list.gifts) {
@@ -727,7 +728,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
                         return;
                     }
                     final boolean newPinned = !userGift.pinned_to_top;
-                    if (newPinned && userGift.unsaved) {
+                    if (newPinned && userGift.unsaved && !LocalGifts.isLocal(userGift)) {
                         userGift.unsaved = false;
 
                         final TL_stars.saveStarGift req = new TL_stars.saveStarGift();
@@ -1765,9 +1766,9 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
     public int getGiftsCount() {
         final Page page = getCurrentPage();
         if (page == null || page.list == list) {
-            if (list != null && list.totalCount > 0) return list.totalCount;
+            if (list != null && list.getTotalCount() > 0) return list.getTotalCount();
         } else {
-            if (page.list != null && page.list.totalCount > 0) return page.list.totalCount;
+            if (page.list != null && page.list.getTotalCount() > 0) return page.list.getTotalCount();
         }
         if (dialogId >= 0) {
             final TLRPC.UserFull userFull = MessagesController.getInstance(currentAccount).getUserFull(dialogId);

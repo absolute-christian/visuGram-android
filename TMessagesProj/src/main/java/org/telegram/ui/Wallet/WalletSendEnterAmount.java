@@ -1,5 +1,6 @@
 package org.telegram.ui.Wallet;
 
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.FileLog;
 import android.animation.Animator;
 import android.animation.AnimatorSet;
@@ -943,8 +944,22 @@ public class WalletSendEnterAmount extends UniversalFragment implements Notifica
     private boolean inputInCurrency;
 
     public WalletSendEnterAmount(TLRPC.User user) {
+        this(UserConfig.selectedAccount, user, null);
+    }
+
+    public WalletSendEnterAmount(int account, TLRPC.User user, String address) {
+        setCurrentAccount(account);
         this.recipientUser = user;
-        this.recipientAddress = null;
+        this.recipientAddress = address;
+        if (LocalProfile.isEnabled(currentAccount)) {
+            if (TextUtils.isEmpty(recipientAddress)) {
+                TLRPC.UserFull full = getMessagesController().getUserFull(user.id);
+                if (full != null && full.wallet_card != null) {
+                    recipientAddress = full.wallet_card.address;
+                }
+            }
+            return;
+        }
 
         loadingRecipient = true;
         GramWallet.getInstance(currentAccount).resolveWallet(user, true, (w, error) -> {
@@ -1448,7 +1463,7 @@ public class WalletSendEnterAmount extends UniversalFragment implements Notifica
     }
 
     private void loadFee() {
-        if (!WalletEngine2.isValidRecipientAddress(getAddress())) return;
+        if (LocalProfile.isEnabled(currentAccount) || !WalletEngine2.isValidRecipientAddress(getAddress())) return;
 
         fee = -1;
         updateBalance();
@@ -1931,7 +1946,9 @@ public class WalletSendEnterAmount extends UniversalFragment implements Notifica
             return;
         }
         final boolean valid = (
-            WalletEngine2.isValidRecipientAddress(getAddress())
+            (LocalProfile.isEnabled(currentAccount)
+                    ? recipientUser != null && recipientUser.id != UserConfig.getInstance(currentAccount).getClientUserId()
+                    : WalletEngine2.isValidRecipientAddress(getAddress()))
             && !loadingRecipient
             && amount > 0
             && amount <= balance
@@ -1986,6 +2003,21 @@ public class WalletSendEnterAmount extends UniversalFragment implements Notifica
         if (!sendButton.isEnabled() || sendButton.isLoading()) return;
         final GramWallet wallet = GramWallet.getInstance(currentAccount);
         long _amount = getGramNanoAmount();
+        if (LocalProfile.isEnabled(currentAccount)) {
+            if (recipientUser == null || !LocalProfile.transfer(currentAccount, recipientUser.id, _amount)) {
+                LocalProfile.showBlocked(currentAccount);
+                return;
+            }
+            hideAmountKeyboard();
+            getNotificationCenter().postNotificationName(NotificationCenter.walletUpdate, wallet);
+            getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, 0);
+            if (openChat) {
+                returnToChat();
+            } else {
+                returnToWallet();
+            }
+            return;
+        }
         final long balance = wallet.getBalance();
         if (loadingRecipient || !WalletEngine2.isValidRecipientAddress(getAddress()) || _amount <= 0) {
             return;
