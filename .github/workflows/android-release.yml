@@ -35,6 +35,30 @@ jobs:
         with:
           packages: platform-tools
 
+      - name: Verify Gradle 9.4.1 bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar=gradle/wrapper/gradle-wrapper.jar
+          props=gradle/wrapper/gradle-wrapper.properties
+          # https://gradle.org/release-checksums/
+          official=55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c
+          distribution=2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb
+          grep -Fxq 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.4.1-bin.zip' "$props"
+          read -r actual _ < <(sha256sum "$jar")
+          case "$actual" in
+            "$official") ;;
+            e2b82129ab64751fd40437007bd2f7f2afb3c6e41a9198e628650b22d5824a14)
+              replacement="$RUNNER_TEMP/gradle-9.4.1-wrapper.jar"
+              curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+                --output "$replacement" https://raw.githubusercontent.com/gradle/gradle/v9.4.1/gradle/wrapper/gradle-wrapper.jar
+              printf '%s  %s\n' "$official" "$replacement" | sha256sum --check --status
+              install -m 0644 "$replacement" "$jar"
+              ;;
+            *) echo '::error::Unexpected Gradle wrapper; refusing to execute it.'; exit 1 ;;
+          esac
+          printf '\ndistributionSha256Sum=%s\n' "$distribution" >> "$props"
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Install build tools
@@ -48,22 +72,27 @@ jobs:
           cmake="$(awk -F'|' '$1 ~ /^[[:space:]]*cmake;4\.[0-9]+\.[0-9]+[[:space:]]*$/ {
             gsub(/[[:space:]]/, "", $1); print $1
           }' <<< "$packages" | sort -uV | tail -n 1)"
-          test -n "$platform" && test -n "$cmake"
-          sdkmanager --licenses < <(yes) > /dev/null
+          [[ -n "$platform" ]] || { echo '::error::Android SDK platform 37 not found'; exit 1; }
+          [[ -n "$cmake" ]] || { echo '::error::Stable CMake 4.x package not found'; exit 1; }
           sdkmanager --channel=3 "$platform" 'build-tools;36.0.0' 'ndk;29.0.14206865' "$cmake"
 
       - name: Configure Android build
         id: config
         env:
-          API_KEYS_CONTENT: ${{ secrets.VISUGRAM_API_KEYS }}
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.VISUGRAM_KEYSTORE_BASE64 }}
+          API_KEYS_CONTENT: ${{ github.ref == 'refs/heads/main' && secrets.VISUGRAM_API_KEYS || '' }}
+          RELEASE_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.VISUGRAM_KEYSTORE_BASE64 || '' }}
         run: |
+          set -euo pipefail
           umask 077
           if [[ -n "$API_KEYS_CONTENT" && -n "$RELEASE_KEYSTORE_BASE64" ]]; then
             printf '%s\n' "$API_KEYS_CONTENT" > API_KEYS
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > TMessagesProj/config/exteraGram.jks
             echo 'release=true' >> "$GITHUB_OUTPUT"
+          elif [[ -n "$API_KEYS_CONTENT" || -n "$RELEASE_KEYSTORE_BASE64" ]]; then
+            echo '::error::Only one signing secret is configured; both are required'
+            exit 1
           else
+            echo 'release=false' >> "$GITHUB_OUTPUT"
             echo '::warning::Configure VISUGRAM_API_KEYS and VISUGRAM_KEYSTORE_BASE64 to publish a signed APK. This run checks compilation only.'
             cat > API_KEYS <<'KEYS'
           APP_ID = 0
@@ -91,13 +120,65 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           version="$(sed -n 's/^APP_VERSION_NAME=//p' gradle.properties)"
+          [[ -n "$version" ]] || { echo '::error::APP_VERSION_NAME is missing'; exit 1; }
           tag="v${version}.${GITHUB_RUN_NUMBER}"
-          apk="$(find TMessagesProj/build/outputs/apk -type f -name '*.apk' -print -quit)"
-          test -n "$version" && test -f "$apk"
+          git check-ref-format "refs/tags/$tag"
+          root=TMessagesProj/build/outputs/apk
+          mapfile -d '' -t apks < <(find "$root" -type f -path '*/release/exteraGram-lite-arm64-v8a-*.apk' -print0)
+          (( ${#apks[@]} == 1 )) || { echo "::error::Expected one Lite ARM64 release APK; found ${#apks[@]}"; exit 1; }
+          apk="${apks[0]}"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
-          gh release create "$tag" "$apk#visuGram Android ARM64 APK" \
-            --target "$GITHUB_SHA" --title "visuGram $version (build $GITHUB_RUN_NUMBER)" --generate-notes
+          python3 - "$apk" <<'PY'
+          from sys import argv
+          from zipfile import ZipFile
+          with ZipFile(argv[1]) as z:
+              abis = {p.split('/')[1] for p in z.namelist() if p.startswith('lib/') and p.endswith('.so')}
+          if abis != {'arm64-v8a'}:
+              raise SystemExit(f'Unexpected native ABIs: {sorted(abis)}')
+          PY
+
+          # Check for the exact tag, not a longer tag with the same prefix.
+          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" | \
+            jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .ref')"
+          if [[ -n "$ref" ]]; then
+            commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')"
+            [[ "$commit" == "$GITHUB_SHA" ]] || { echo '::error::Release tag points to a different commit'; exit 1; }
+          fi
+
+          if release="$(gh release view "$tag" --json assets,isDraft,targetCommitish 2>"$RUNNER_TEMP/release-view.err")"; then
+            if [[ "$(jq -r '.isDraft' <<< "$release")" == true ]]; then
+              [[ -n "$ref" || "$(jq -r '.targetCommitish' <<< "$release")" == "$GITHUB_SHA" ]] || {
+                echo '::error::Draft targets another commit'; exit 1;
+              }
+              # Resume a draft left behind by a failed release create. Do not replace assets.
+              if jq -e '.assets | length == 0' <<< "$release" >/dev/null; then
+                gh release upload "$tag" "$apk#visuGram Android ARM64 APK"
+              elif ! jq -e '.assets | length == 1 and (.[0] | .state == "uploaded" and .size > 0 and (.name | test("^exteraGram-lite-arm64-v8a-[0-9]{8}\\.apk$")))' <<< "$release" >/dev/null; then
+                echo '::error::Draft contains unexpected or incomplete assets; left unchanged'; exit 1
+              else
+                asset="$(jq -r '.assets[0].name' <<< "$release")"
+                gh release download "$tag" --pattern "$asset" --output "$RUNNER_TEMP/previous-draft.apk"
+                cmp -s "$apk" "$RUNNER_TEMP/previous-draft.apk" || {
+                  echo '::error::Existing draft APK differs from this build; left unchanged'; exit 1;
+                }
+              fi
+              gh release edit "$tag" --draft=false
+            else
+              [[ -n "$ref" ]] || { echo '::error::Published release is missing its tag'; exit 1; }
+              jq -e '[.assets[] | select(.state == "uploaded" and .size > 0 and (.name | test("^exteraGram-lite-arm64-v8a-[0-9]{8}\\.apk$")))] | length == 1' <<< "$release" >/dev/null || {
+                echo '::error::Existing release does not contain one expected APK'; exit 1;
+              }
+              echo 'The release and Lite ARM64 APK are already published for this commit.'
+            fi
+          else
+            if ! grep -Eiq 'release not found|HTTP 404|not found \(404\)' "$RUNNER_TEMP/release-view.err"; then
+              cat "$RUNNER_TEMP/release-view.err" >&2; exit 1
+            fi
+            gh release create "$tag" "$apk#visuGram Android ARM64 APK" \
+              --target "$GITHUB_SHA" --title "visuGram $version (build $GITHUB_RUN_NUMBER)" --generate-notes
+          fi
 
       - name: Remove build credentials
         if: always()
