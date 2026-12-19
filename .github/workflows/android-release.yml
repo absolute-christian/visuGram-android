@@ -1,0 +1,102 @@
+name: Android release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Build Android and publish APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin webp
+          packages="$(sdkmanager --list --channel=3)"
+          platform="$(awk -F'|' '$1 ~ /^[[:space:]]*platforms;android-37(\.0)?[[:space:]]*$/ {
+            gsub(/[[:space:]]/, "", $1); print $1
+          }' <<< "$packages" | sort -uV | tail -n 1)"
+          cmake="$(awk -F'|' '$1 ~ /^[[:space:]]*cmake;4\.[0-9]+\.[0-9]+[[:space:]]*$/ {
+            gsub(/[[:space:]]/, "", $1); print $1
+          }' <<< "$packages" | sort -uV | tail -n 1)"
+          test -n "$platform" && test -n "$cmake"
+          sdkmanager --licenses < <(yes) > /dev/null
+          sdkmanager --channel=3 "$platform" 'build-tools;36.0.0' 'ndk;29.0.14206865' "$cmake"
+
+      - name: Configure Android build
+        id: config
+        env:
+          API_KEYS_CONTENT: ${{ secrets.VISUGRAM_API_KEYS }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.VISUGRAM_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          if [[ -n "$API_KEYS_CONTENT" && -n "$RELEASE_KEYSTORE_BASE64" ]]; then
+            printf '%s\n' "$API_KEYS_CONTENT" > API_KEYS
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > TMessagesProj/config/exteraGram.jks
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Configure VISUGRAM_API_KEYS and VISUGRAM_KEYSTORE_BASE64 to publish a signed APK. This run checks compilation only.'
+            cat > API_KEYS <<'KEYS'
+          APP_ID = 0
+          APP_HASH = ""
+          MAPS_V2_API = unused
+          SIGNING_KEY_PASSWORD = unused
+          SIGNING_KEY_ALIAS = unused
+          SIGNING_KEY_STORE_PASSWORD = unused
+          KEYS
+          fi
+
+      - name: Generate launcher icons
+        run: bash ./gradlew --no-daemon :TMessagesProj:generateAppIcons
+
+      - name: Verify Android compilation
+        if: steps.config.outputs.release != 'true'
+        run: bash ./gradlew --no-daemon :TMessagesProj:compileLiteArm64DebugJavaWithJavac
+
+      - name: Build signed APK
+        if: steps.config.outputs.release == 'true'
+        run: bash ./gradlew --no-daemon :TMessagesProj:assembleLiteArm64Release
+
+      - name: Publish release
+        if: steps.config.outputs.release == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^APP_VERSION_NAME=//p' gradle.properties)"
+          tag="v${version}.${GITHUB_RUN_NUMBER}"
+          apk="$(find TMessagesProj/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$version" && test -f "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          gh release create "$tag" "$apk#visuGram Android ARM64 APK" \
+            --target "$GITHUB_SHA" --title "visuGram $version (build $GITHUB_RUN_NUMBER)" --generate-notes
+
+      - name: Remove build credentials
+        if: always()
+        run: rm -f API_KEYS TMessagesProj/config/exteraGram.jks
