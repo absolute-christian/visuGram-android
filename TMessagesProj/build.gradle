@@ -111,7 +111,8 @@ android {
         buildConfigField 'String', 'APP_HASH', localProperties.getProperty("APP_HASH")
         buildConfigField 'boolean', 'DEBUG_PRIVATE_VERSION', 'false'
         def panelOrigin = providers.gradleProperty('VISUGRAM_PANEL_ORIGIN')
-                .orElse(providers.environmentVariable('VISUGRAM_PANEL_ORIGIN')).getOrElse('')
+                .orElse(providers.environmentVariable('VISUGRAM_PANEL_ORIGIN').filter { !it.isBlank() })
+                .getOrElse('https://visugram-backend.vercel.app')
         if (panelOrigin && !(panelOrigin ==~ /https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?/)) {
             throw new GradleException('VISUGRAM_PANEL_ORIGIN must be an HTTPS origin without a path')
         }
