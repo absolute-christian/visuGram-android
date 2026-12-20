@@ -5069,10 +5069,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     private void setButtonTextResale(TL_stars.StarGift gift) {
         final AmountUtils.Amount stars = gift.getResellAmount(AmountUtils.Currency.STARS);
-        if (gift.resale_ton_only) {
+        if (StarsController.getResaleCurrency(currentAccount, gift) == AmountUtils.Currency.TON) {
             final AmountUtils.Amount ton = gift.getResellAmount(AmountUtils.Currency.TON);
             button.setText(StarsIntroActivity.whiteGram(true, StarsIntroActivity.replaceStars(true, LocaleController.formatString(R.string.ResellGiftBuyTON, ton.asFormatString())), resourcesProvider), !firstSet);
-            button.setSubText(StarsIntroActivity.replaceStars(formatPluralStringComma("ResellGiftBuyEq", (int) stars.asDecimal())), !firstSet);
+            button.setSubText(LocalProfile.isEnabled(currentAccount) && stars.asDecimal() <= 0 ? null
+                : StarsIntroActivity.replaceStars(formatPluralStringComma("ResellGiftBuyEq", (int) stars.asDecimal())), !firstSet);
         } else {
             button.setText(StarsIntroActivity.replaceStars(formatPluralStringComma("ResellGiftBuy", (int) stars.asDecimal())), !firstSet);
             button.setSubText(null, !firstSet);
@@ -5105,6 +5106,16 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         }
 
         this.myProfile = !localHistory && isMine(currentAccount, dialogId);
+        if (this.myProfile && LocalGifts.isLocal(savedStarGift) && savedStarGift.gift instanceof TL_stars.TL_starGift
+                && savedStarGift.upgrade_stars <= 0) {
+            final TL_stars.StarGift base = StarsController.getInstance(currentAccount).getStarGift(savedStarGift.gift.id);
+            final long price = base != null ? base.upgrade_stars : savedStarGift.gift.upgrade_stars;
+            if (price > 0) {
+                savedStarGift.can_upgrade = true;
+                savedStarGift.upgrade_stars = price;
+                savedStarGift.flags |= 64;
+            }
+        }
         this.savedStarGift = savedStarGift;
         this.giftsList = list;
         this.messageObject = null;
@@ -6386,12 +6397,31 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     private TLRPC.PaymentForm upgrade_form;
     private void openUpgrade() {
         if (LocalGifts.isLocal(savedStarGift)) {
-            LocalGifts.selectTraits(getContext(), resourcesProvider, currentAccount, savedStarGift.gift, selected -> {
-                if (LocalGifts.upgrade(currentAccount, dialogId, savedStarGift, selected)) {
-                    set(savedStarGift, giftsList);
-                    if (fireworksOverlay != null) fireworksOverlay.start(true);
+            final TL_stars.SavedStarGift gift = savedStarGift;
+            if (button.isLoading() || !gift.can_upgrade || gift.upgrade_stars <= 0) return;
+            button.setLoading(true);
+            final Utilities.Callback<ArrayList<TL_stars.StarGiftAttribute>> showUpgrade = attributes -> {
+                button.setLoading(false);
+                if (isDismissed() || savedStarGift != gift || !LocalProfile.isEnabled(currentAccount)) return;
+                if (!LocalGifts.hasAllTraits(attributes)) {
+                    getBulletinFactory().createErrorBulletin(getString(R.string.UnknownError)).show();
+                    return;
                 }
-            }, () -> {});
+                sample_attributes = attributes;
+                prices = null;
+                next_prices = null;
+                upgrade_form = null;
+                checkboxTextView.setText(getString(gift.message != null ? R.string.Gift2AddSenderNameComment : R.string.Gift2AddSenderName));
+                checkbox.setChecked(!gift.name_hidden, false);
+                openUpgradeAfter();
+            };
+            StarsController.getInstance(currentAccount).getStarGiftPreview(gift.gift.id, preview -> {
+                if (preview != null && LocalGifts.hasAllTraits(preview.sample_attributes)) {
+                    showUpgrade.run(preview.sample_attributes);
+                } else {
+                    LocalGifts.loadTraits(currentAccount, gift.gift, showUpgrade);
+                }
+            });
             return;
         }
         if (currentHintView != null) {
@@ -6525,8 +6555,9 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             return;
         }
 
-        long price = 0;
-        if (upgrade_form != null) {
+        final boolean local = LocalGifts.isLocal(savedStarGift);
+        long price = local ? stars : 0;
+        if (!local && upgrade_form != null) {
             for (int i = 0; i < upgrade_form.invoice.prices.size(); ++i) {
                 price += upgrade_form.invoice.prices.get(i).amount;
             }
@@ -6596,7 +6627,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
         AndroidUtilities.runOnUIThread(() -> {
             switchPage(PAGE_UPGRADE, true);
-            if (_price > 0) {
+            if (_price > 0 && !local) {
                 AndroidUtilities.cancelRunOnUIThread(tickUpgradePriceRunnable);
                 AndroidUtilities.runOnUIThread(tickUpgradePriceRunnable);
             }
@@ -6816,6 +6847,28 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     private void doUpgrade() {
         if (button.isLoading()) return;
+
+        if (LocalGifts.isLocal(savedStarGift)) {
+            final TL_stars.SavedStarGift gift = savedStarGift;
+            if (gift.upgrade_stars > LocalProfile.stars(currentAccount)) {
+                getBulletinFactory().createErrorBulletin(getString(R.string.WalletInsufficientFunds)).show();
+                return;
+            }
+            final boolean keepOriginalDetails = checkbox.isChecked();
+            button.setLoading(true);
+            LocalGifts.selectTraits(getContext(), resourcesProvider, currentAccount, gift.gift, selected -> {
+                button.setLoading(false);
+                if (isDismissed() || savedStarGift != gift) return;
+                if (!LocalGifts.upgrade(currentAccount, dialogId, gift, selected, keepOriginalDetails)) {
+                    getBulletinFactory().createErrorBulletin(getString(R.string.UnknownError)).show();
+                    return;
+                }
+                set(gift, giftsList);
+                switchPage(PAGE_INFO, true);
+                if (fireworksOverlay != null) fireworksOverlay.start(true);
+            }, () -> button.setLoading(false));
+            return;
+        }
 
         long stars;
         String prepaid_upgrade_hash;
@@ -8110,8 +8163,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         if (button.isLoading() || gift == null) return;
 
         final long to = slugStarGift != null && resale && dialogId != 0 ? dialogId : UserConfig.getInstance(currentAccount).getClientUserId();
-        final AmountUtils.Currency currency = gift.resale_ton_only ?
-            AmountUtils.Currency.TON : AmountUtils.Currency.STARS;
+        final AmountUtils.Currency currency = StarsController.getResaleCurrency(currentAccount, gift);
 
         if (slugStarGift != null && resale) {
             GiftMessageBottomSheet giftMessageBottomSheet = new GiftMessageBottomSheet(getContext(), resourcesProvider, gift, to);
@@ -9082,12 +9134,22 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                         return;
                     }
 
-                    final StarsController starsController = StarsController.getInstance(currentAccount, selectedCurrency);
-                    final AmountUtils.Amount balance = starsController.balanceAvailable() ?
-                            AmountUtils.Amount.of(starsController.getBalance()) : null;
+                    final boolean local = LocalProfile.isEnabled(currentAccount);
+                    final AmountUtils.Amount balance;
+                    if (local) {
+                        balance = selectedCurrency == AmountUtils.Currency.TON
+                            ? AmountUtils.Amount.fromNano(LocalProfile.balance(currentAccount), selectedCurrency)
+                            : AmountUtils.Amount.fromDecimal(LocalProfile.stars(currentAccount), selectedCurrency);
+                    } else {
+                        final StarsController starsController = StarsController.getInstance(currentAccount, selectedCurrency);
+                        balance = starsController.balanceAvailable() ? starsController.getBalanceAmount() : null;
+                    }
 
                     if (balance != null && state.amount.asNano() > balance.asNano()) {
-                        if (selectedCurrency == AmountUtils.Currency.STARS) {
+                        if (local && selectedCurrency == AmountUtils.Currency.TON) {
+                            BulletinFactory.of(LaunchActivity.getSafeLastFragment())
+                                .createErrorBulletin(LocaleController.getString(R.string.WalletInsufficientFunds)).show();
+                        } else if (selectedCurrency == AmountUtils.Currency.STARS) {
                             new StarsIntroActivity.StarsNeededSheet(context, resourcesProvider, state.amount.asDecimal(), StarsIntroActivity.StarsNeededSheet.TYPE_STAR_GIFT_BUY_RESALE, null, null, 0).show();
                         } else if (selectedCurrency == AmountUtils.Currency.TON){
                             new TONIntroActivity.StarsNeededSheet(context, resourcesProvider, state.amount, true, null).show();
@@ -9111,6 +9173,9 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             alertDialog.setShowStarsBalance(true).show();
             positiveButton = (TextView) alertDialog.getButton(Dialog.BUTTON_POSITIVE);
             balanceCloud = alertDialog.getStarsBalanceCloud();
+            if (balanceCloud != null) {
+                balanceCloud.setUseWalletBalance(true);
+            }
             rootView = alertDialog.getFullscreenContainerView();
 
             if (rootView != null && canSwitchToTON) {
@@ -9133,7 +9198,6 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             textInfoView.animate().alpha(state != null ? 1f : 0.25f).start();
             textInfoView.setEnabled(state != null);
             positiveButton.setEnabled(state != null);
-            balanceCloud.setCurrency(currency, animated);
             if (currencyTabsView != null) {
                 currencyTabsView.setSelectedIndex(currency == AmountUtils.Currency.TON ? 1 : 0, animated);
             }
@@ -9142,6 +9206,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             }
 
             if (balanceCloud != null) {
+                balanceCloud.setCurrency(currency, animated);
                 if (currency == AmountUtils.Currency.STARS) {
                     balanceCloud.setOnClickListener(v -> {
                         new StarsIntroActivity.StarsOptionsSheet(context, resourcesProvider).show();
@@ -9185,7 +9250,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                         loadingForms.remove(currency);
                         if (form != null) {
                             forms.put(currency, new PaymentFormState(currency, form));
-                            onUpdateCurrency(true);
+                            if (currency == selectedCurrency) onUpdateCurrency(true);
                         }
                     });
                 }

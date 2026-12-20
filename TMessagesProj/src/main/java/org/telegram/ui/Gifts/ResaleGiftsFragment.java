@@ -2465,7 +2465,7 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
             final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
             progressDialog.showDelayed(400);
             final long to = UserConfig.getInstance(currentAccount).getClientUserId();
-            final AmountUtils.Currency currency = gift.resale_ton_only ? AmountUtils.Currency.TON : AmountUtils.Currency.STARS;
+            final AmountUtils.Currency currency = StarsController.getResaleCurrency(currentAccount, gift);
             StarsController.getInstance(currentAccount, currency).getResellingGiftForm(gift, to, form -> {
                 progressDialog.dismiss();
                 if (form == null) return;

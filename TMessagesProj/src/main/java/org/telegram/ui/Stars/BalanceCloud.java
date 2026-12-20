@@ -14,6 +14,7 @@ import androidx.core.graphics.ColorUtils;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BillingController;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
@@ -32,6 +33,7 @@ public class BalanceCloud extends LinearLayout implements NotificationCenter.Not
     private final TextView textView1;
     private final LinkSpanDrawable.LinksTextView textView2;
     private AmountUtils.Currency currency;
+    private boolean useWalletBalance;
 
     public BalanceCloud(Context context, int currentAccount, Theme.ResourcesProvider resourcesProvider) {
         this(context, currentAccount, AmountUtils.Currency.STARS, resourcesProvider);
@@ -72,11 +74,18 @@ public class BalanceCloud extends LinearLayout implements NotificationCenter.Not
 
     }
 
+    public void setUseWalletBalance(boolean useWalletBalance) {
+        this.useWalletBalance = useWalletBalance;
+        updateBalance(false);
+    }
+
     private final ColoredImageSpan[] coloredImageSpansTon = new ColoredImageSpan[1];
 
     private void updateBalance(boolean animated) {
-        final StarsController c = StarsController.getInstance(currentAccount, currency);
-        final AmountUtils.Amount balance = c.getBalanceAmount();
+        final AmountUtils.Amount balance = useWalletBalance && currency == AmountUtils.Currency.TON
+                && LocalProfile.isEnabled(currentAccount)
+            ? AmountUtils.Amount.fromNano(LocalProfile.balance(currentAccount), currency)
+            : StarsController.getInstance(currentAccount, currency).getBalanceAmount();
 
         if (currency == AmountUtils.Currency.STARS) {
             textView1.setText(StarsIntroActivity.replaceStarsWithPlain(LocaleController.formatString(R.string.Gift2MessageStarsInfo, LocaleController.formatNumber(balance.asDecimal(), ',')), .60f));
@@ -111,6 +120,7 @@ public class BalanceCloud extends LinearLayout implements NotificationCenter.Not
         updateBalance(false);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.starBalanceUpdated);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.botStarsUpdated);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.walletUpdate);
     }
 
     @Override
@@ -118,11 +128,12 @@ public class BalanceCloud extends LinearLayout implements NotificationCenter.Not
         super.onDetachedFromWindow();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.starBalanceUpdated);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.botStarsUpdated);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.walletUpdate);
     }
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.starBalanceUpdated) {
+        if (id == NotificationCenter.starBalanceUpdated || id == NotificationCenter.walletUpdate && useWalletBalance) {
             updateBalance(true);
         }
     }

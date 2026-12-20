@@ -75,6 +75,7 @@ import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -207,7 +208,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         fixNavigationBarKey(Theme.key_dialogGiftsBackground);
         myGifts = StarsController.getInstance(currentAccount).getProfileGiftsList(UserConfig.getInstance(currentAccount).getClientUserId());
 
-        StarsController.getInstance(currentAccount).loadStarGifts();
+        StarsController.getInstance(currentAccount).loadStarGifts(LocalProfile.isEnabled(currentAccount));
 
         final BackupImageView avatarImageView = new BackupImageView(context);
         avatarImageView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -576,11 +577,12 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
                         return;
                     }
 
-                    if (gift.sold_out) {
+                    final boolean canBuyLimited = canBuyLimitedGift(currentAccount, gift);
+                    if (gift.sold_out && !canBuyLimited) {
                         StarsIntroActivity.showSoldOutGiftSheet(context, currentAccount, gift, resourcesProvider);
                         return;
                     }
-                    if (gift.limited_per_user && gift.per_user_remains <= 0) {
+                    if (!canBuyLimited && gift.limited_per_user && gift.per_user_remains <= 0) {
                         BulletinFactory.of(GiftSheet.this.container, GiftSheet.this.resourcesProvider)
                             .createSimpleMultiBulletin(gift.getDocument(), AndroidUtilities.replaceTags(formatPluralStringComma("Gift2PerUserLimit", gift.per_user_total)))
                             .show();
@@ -728,6 +730,11 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         this.birthday = b;
         adapter.update(false);
         return this;
+    }
+
+    private static boolean canBuyLimitedGift(int account, TL_stars.StarGift gift) {
+        return LocalProfile.isEnabled(account) && gift instanceof TL_stars.TL_starGift
+            && gift.limited && !gift.auction && gift.stars > 0;
     }
 
     private void onGiftSuccess(boolean fromGooglePlay) {
@@ -1037,7 +1044,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
                     selectedTab == TAB_MY_GIFTS ||
                     selectedTab == TAB_COLLECTIBLES && (gift.availability_resale > 0 || gift.require_premium || gift.locked_until_date != 0)
                 ) {
-                    if (!gift.sold_out && gift.availability_resale > 0 && selectedTab != TAB_COLLECTIBLES) {
+                    if ((!gift.sold_out || canBuyLimitedGift(currentAccount, gift)) && gift.availability_resale > 0 && selectedTab != TAB_COLLECTIBLES) {
                         items.add(GiftCell.Factory.asStarGift(selectedTab, gift, selectedTab == TAB_MY_GIFTS, gift.limited && userSettings != null && userSettings.disallow_limited_stargifts, false, false, false));
                         giftsCount++;
                     }
@@ -1751,9 +1758,16 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
                 tonOnlySaleView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(10), backgroundColor, Theme.blendOver(backgroundColor, 0x30FFFFFF)));
             } else if (inResalePage) {
                 priceView.setPadding(dp(8), 0, dp(10), 0);
-                final long stars = gift.getResellStars();
-                final int backgroundColor = Theme.blendOver(backdrop.center_color | 0xFF000000, Theme.multAlpha(backdrop.pattern_color | 0xFF000000, .55f));
-                priceView.setText(StarsIntroActivity.replaceStars("XTR " + LocaleController.formatNumber(stars, ',')));
+                final int backgroundColor = backdrop == null ? 0x40FFFFFF
+                    : Theme.blendOver(backdrop.center_color | 0xFF000000, Theme.multAlpha(backdrop.pattern_color | 0xFF000000, .55f));
+                final AmountUtils.Amount gram = gift.getResellAmount(AmountUtils.Currency.TON);
+                if (LocalProfile.isEnabled(currentAccount) && gram.asNano() > 0
+                        && StarsController.getResaleCurrency(currentAccount, gift) == AmountUtils.Currency.TON) {
+                    priceView.setText(StarsIntroActivity.whiteGram(true, StarsIntroActivity.replaceStars(true, "XTR " + gram.asFormatString()), resourcesProvider));
+                    tonOnlySaleView.setVisibility(View.GONE);
+                } else {
+                    priceView.setText(StarsIntroActivity.replaceStars("XTR " + LocaleController.formatNumber(gift.getResellStars(), ',')));
+                }
                 goldPriceStyle = 0;
                 priceBackground.setBackground(new StarsBackground(0x70FFFFFF, backgroundColor));
                 priceView.setTextColor(0xFFFFFFFF);
@@ -2050,7 +2064,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
                     ribbonStrokeThemed = false;
                     ribbon.setBackdrop(findAttribute(gift.attributes, TL_stars.starGiftAttributeBackdrop.class));
                     ribbon.setText(formatString(R.string.Gift2Limited1OfRibbon, AndroidUtilities.formatWholeNumber(gift.availability_issued, 0)), true);
-                } else if (gift.limited && gift.availability_remains <= 0) {
+                } else if (gift.limited && gift.availability_remains <= 0 && !canBuyLimitedGift(currentAccount, gift)) {
                     ribbon.setVisibility(View.VISIBLE);
                     setRibbonColorKey(Theme.key_gift_ribbon_soldout);
                     ribbon.setStrokeColor(0);

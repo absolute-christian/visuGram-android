@@ -2294,7 +2294,11 @@ public class StarsController {
     }
 
     public void loadStarGifts() {
-        if (giftsLoading || giftsLoaded && (System.currentTimeMillis() - giftsRemoteTime) < 1000 * 60) return;
+        loadStarGifts(false);
+    }
+
+    public void loadStarGifts(boolean refresh) {
+        if (giftsLoading || !refresh && giftsLoaded && (System.currentTimeMillis() - giftsRemoteTime) < 1000 * 60) return;
         giftsLoading = true;
 
         if (!giftsCacheLoaded) {
@@ -2316,10 +2320,10 @@ public class StarsController {
                 giftsLoading = false;
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.starGiftsLoaded);
 
-                loadStarGifts();
+                loadStarGifts(refresh);
             });
         } else {
-            getStarGiftsRemote(giftsHash, giftsRemote -> {
+            getStarGiftsRemote(refresh ? 0 : giftsHash, giftsRemote -> {
                 giftsLoading = false;
                 giftsLoaded = true;
                 if (giftsRemote instanceof TL_stars.TL_starGifts) {
@@ -2895,45 +2899,31 @@ public class StarsController {
     }
 
     public void getResellingGiftForm(TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback<TLRPC.TL_payments_paymentFormStarGift> whenDone) {
-        if (LocalProfile.isEnabled(currentAccount)) {
-            if (gift == null || dialogId == 0 || (gift.resale_ton_only && !ton)) {
-                if (whenDone != null) whenDone.run(null);
-                return;
-            }
-            AmountUtils.Amount quote = gift.getResellAmount(ton ? AmountUtils.Currency.TON : AmountUtils.Currency.STARS);
-            long price = ton ? quote.asNano() : quote.asDecimal();
-            if (price <= 0) {
-                bulletinError("NO_PAYMENT_FORM");
-                if (whenDone != null) whenDone.run(null);
-                return;
-            }
-            TLRPC.TL_labeledPrice line = new TLRPC.TL_labeledPrice();
-            line.amount = price;
-            TLRPC.TL_payments_paymentFormStarGift form = new TLRPC.TL_payments_paymentFormStarGift();
-            form.form_id = LOCAL_RESALE_FORM_ID;
-            form.invoice = new TLRPC.TL_invoice();
-            form.invoice.currency = ton ? "TON" : "XTR";
-            form.invoice.prices.add(line);
-            if (whenDone != null) whenDone.run(form);
+        if (gift == null || dialogId == 0 || whenDone == null) {
+            if (whenDone != null) whenDone.run(null);
             return;
         }
-        final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
-        final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
-
-        if (gift == null || context == null) {
-            return;
-        }
-
-        if (!balanceAvailable()) {
+        final boolean local = LocalProfile.isEnabled(currentAccount);
+        final String currency = ton ? "TON" : "XTR";
+        if (local) {
+            if (gift.resale_ton_only && !ton) {
+                whenDone.run(null);
+                return;
+            }
+            final AmountUtils.Amount quote = gift.getResellAmount(ton ? AmountUtils.Currency.TON : AmountUtils.Currency.STARS);
+            final long price = ton ? quote.asNano() : quote.asDecimal();
+            if (price > 0) {
+                whenDone.run(localResaleForm(currency, price));
+                return;
+            }
+        } else if (!balanceAvailable()) {
             getBalance(() -> {
                 if (!balanceAvailable()) {
                     bulletinError("NO_BALANCE");
-                    if (whenDone != null) {
-                        whenDone.run(null);
-                    }
+                    whenDone.run(null);
                     return;
                 }
-                getResellingGiftForm(gift, dialogId, whenDone);
+                getResellingGiftForm(gift, dialogId, message, hideMyName, whenDone);
             });
             return;
         }
@@ -2946,7 +2936,7 @@ public class StarsController {
         inputInvoice.show_name = !hideMyName;
 
         final TLRPC.TL_payments_getPaymentForm req = new TLRPC.TL_payments_getPaymentForm();
-        final JSONObject themeParams = BotWebViewSheet.makeThemeParams(resourcesProvider);
+        final JSONObject themeParams = BotWebViewSheet.makeThemeParams(getResourceProvider());
         if (themeParams != null) {
             req.theme_params = new TLRPC.TL_dataJSON();
             req.theme_params.data = themeParams.toString();
@@ -2954,14 +2944,42 @@ public class StarsController {
         }
         req.invoice = inputInvoice;
 
-        final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-            if (!(res instanceof TLRPC.TL_payments_paymentFormStarGift)) {
-                bulletinError(err, "NO_PAYMENT_FORM");
-                whenDone.run(null);
-            } else {
-                whenDone.run((TLRPC.TL_payments_paymentFormStarGift) res);
+        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (res instanceof TLRPC.TL_payments_paymentFormStarGift) {
+                final TLRPC.TL_payments_paymentFormStarGift form = (TLRPC.TL_payments_paymentFormStarGift) res;
+                if (!local) {
+                    whenDone.run(form);
+                    return;
+                }
+                if (form.invoice != null && currency.equals(form.invoice.currency)) {
+                    final long price = getFormStarsPrice(form);
+                    if (price > 0) {
+                        whenDone.run(localResaleForm(currency, price));
+                        return;
+                    }
+                }
             }
+            bulletinError(err, "NO_PAYMENT_FORM");
+            whenDone.run(null);
         }));
+    }
+
+    private static TLRPC.TL_payments_paymentFormStarGift localResaleForm(String currency, long price) {
+        final TLRPC.TL_labeledPrice line = new TLRPC.TL_labeledPrice();
+        line.amount = price;
+        final TLRPC.TL_payments_paymentFormStarGift form = new TLRPC.TL_payments_paymentFormStarGift();
+        form.form_id = LOCAL_RESALE_FORM_ID;
+        form.invoice = new TLRPC.TL_invoice();
+        form.invoice.currency = currency;
+        form.invoice.prices.add(line);
+        return form;
+    }
+
+    public static AmountUtils.Currency getResaleCurrency(int account, TL_stars.StarGift gift) {
+        final boolean gramPriceOnly = LocalProfile.isEnabled(account)
+            && gift.getResellAmount(AmountUtils.Currency.STARS).asDecimal() <= 0
+            && gift.getResellAmount(AmountUtils.Currency.TON).asNano() > 0;
+        return gift.resale_ton_only || gramPriceOnly ? AmountUtils.Currency.TON : AmountUtils.Currency.STARS;
     }
 
     public static long getFormStarsPrice(TLRPC.PaymentForm form) {

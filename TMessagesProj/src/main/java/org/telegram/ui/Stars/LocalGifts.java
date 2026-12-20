@@ -1,5 +1,7 @@
 package org.telegram.ui.Stars;
 
+import static org.telegram.ui.Stars.StarsController.findAttribute;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
@@ -172,19 +174,34 @@ public final class LocalGifts {
     }
 
     public static void selectTraits(Context context, Theme.ResourcesProvider resources, int account, TL_stars.StarGift base,
-                                    org.telegram.messenger.Utilities.Callback<StarGiftPreviewSheet.Attributes> selected,
-                                    Runnable failed) {
-        TL_stars.getStarGiftUpgradeAttributes request = new TL_stars.getStarGiftUpgradeAttributes();
-        request.gift_id = base instanceof TL_stars.TL_starGiftUnique ? base.gift_id : base.id;
-        ConnectionsManager manager = ConnectionsManager.getInstance(account);
-        manager.sendRequestTyped(request, AndroidUtilities::runOnUIThread, (result, error) -> {
-            if (!LocalProfile.isEnabled(account) || result == null || result.attributes.isEmpty()) {
+                                    Utilities.Callback<StarGiftPreviewSheet.Attributes> selected, Runnable failed) {
+        loadTraits(account, base, attributes -> {
+            if (!LocalProfile.isEnabled(account) || !hasAllTraits(attributes)) {
                 failed.run();
                 return;
             }
-            new StarGiftPreviewSheet(context, resources, account, base.title, result.attributes, false)
+            new StarGiftPreviewSheet(context, resources, account, base.title, attributes, false)
                     .setSelectionAction(selected, failed)
                     .show();
+        });
+    }
+
+    static boolean hasAllTraits(ArrayList<TL_stars.StarGiftAttribute> attributes) {
+        return attributes != null && findAttribute(attributes, TL_stars.starGiftAttributeModel.class) != null
+                && findAttribute(attributes, TL_stars.starGiftAttributePattern.class) != null
+                && findAttribute(attributes, TL_stars.starGiftAttributeBackdrop.class) != null;
+    }
+
+    static void loadTraits(int account, TL_stars.StarGift base, Utilities.Callback<ArrayList<TL_stars.StarGiftAttribute>> loaded) {
+        final TL_stars.getStarGiftUpgradeAttributes request = new TL_stars.getStarGiftUpgradeAttributes();
+        request.gift_id = base instanceof TL_stars.TL_starGiftUnique ? base.gift_id : base.id;
+        ConnectionsManager.getInstance(account).sendRequestTyped(request, AndroidUtilities::runOnUIThread, (result, error) -> {
+            if (result != null && hasAllTraits(result.attributes)) {
+                loaded.run(result.attributes);
+            } else {
+                StarsController.getInstance(account).getStarGiftPreview(request.gift_id,
+                        preview -> loaded.run(preview == null ? null : preview.sample_attributes));
+            }
         });
     }
 
@@ -237,7 +254,7 @@ public final class LocalGifts {
         gift.date = ConnectionsManager.getInstance(account).getCurrentTime();
         gift.name_hidden = anonymous;
         gift.gift = source instanceof TL_stars.TL_starGiftUnique || attrs != null ? unique(source, owner, nextId, attrs) : source;
-        gift.can_upgrade = gift.gift instanceof TL_stars.TL_starGift && source.can_upgrade;
+        gift.can_upgrade = gift.gift instanceof TL_stars.TL_starGift && source.upgrade_stars > 0;
         gift.upgrade_stars = gift.can_upgrade ? source.upgrade_stars : 0;
         if (gift.upgrade_stars > 0) gift.flags |= 64;
         if (gift.gift instanceof TL_stars.TL_starGift && source.convert_stars > 0) {
@@ -272,12 +289,29 @@ public final class LocalGifts {
         return gift;
     }
 
-    public static boolean upgrade(int account, long dialogId, TL_stars.SavedStarGift gift, StarGiftPreviewSheet.Attributes attributes) {
-        if (!LocalProfile.isEnabled(account) || !isLocal(gift) || !gift.can_upgrade || find(account, dialogId, gift.saved_id) == null) return false;
-        TLRPC.Peer owner = MessagesController.getInstance(account).getPeer(dialogId);
+    public static boolean upgrade(int account, long dialogId, TL_stars.SavedStarGift gift,
+                                  StarGiftPreviewSheet.Attributes attributes, boolean keepOriginalDetails) {
+        if (!LocalProfile.isEnabled(account) || !isLocal(gift) || !gift.can_upgrade) return false;
+        final TL_stars.SavedStarGift stored = find(account, dialogId, gift.saved_id);
+        if (stored == null || !(stored.gift instanceof TL_stars.TL_starGift)) return false;
+        final TLRPC.Peer owner = MessagesController.getInstance(account).getPeer(dialogId);
         final long price = gift.upgrade_stars;
-        if (owner == null || price < 0 || price > LocalProfile.stars(account)) return false;
+        if (owner == null || price <= 0 || price > LocalProfile.stars(account)) return false;
         gift.gift = unique(gift.gift, owner, gift.msg_id, attributes);
+        if (keepOriginalDetails) {
+            final TL_stars.starGiftAttributeOriginalDetails details = new TL_stars.starGiftAttributeOriginalDetails();
+            details.recipient_id = owner;
+            details.date = gift.date;
+            if (!gift.name_hidden && gift.from_id != null) {
+                details.flags |= 1;
+                details.sender_id = gift.from_id;
+            }
+            if (gift.message != null) {
+                details.flags |= 2;
+                details.message = gift.message;
+            }
+            gift.gift.attributes.add(details);
+        }
         gift.can_upgrade = false;
         gift.upgrade_stars = 0;
         gift.convert_stars = 0;
