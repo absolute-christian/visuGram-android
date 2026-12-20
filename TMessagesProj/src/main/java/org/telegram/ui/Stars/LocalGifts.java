@@ -281,7 +281,7 @@ public final class LocalGifts {
                 .apply();
         refresh(account, dialogId);
         NotificationCenter center = NotificationCenter.getInstance(account);
-        center.postNotificationName(NotificationCenter.localProfileMessagesChanged, dialogId);
+        center.postNotificationName(NotificationCenter.localProfileMessagesChanged, dialogId, gift.msg_id);
         if (starsCost > 0) center.postNotificationName(NotificationCenter.starBalanceUpdated);
         if (walletCost > 0) {
             center.postNotificationName(NotificationCenter.walletUpdate, GramWallet.getInstance(account));
@@ -367,7 +367,7 @@ public final class LocalGifts {
         refresh(account, from);
         refresh(account, to);
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, from);
-        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, to);
+        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, to, gift.msg_id);
         return true;
     }
 
@@ -435,7 +435,7 @@ public final class LocalGifts {
         prefs.edit().putString(giftsKey(dialogId), encode(inventory))
                 .putString(historyKey(dialogId), encode(events)).putInt("next_gift", nextId + 1).apply();
         refresh(account, dialogId);
-        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, dialogId);
+        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, dialogId, result.msg_id);
         completed.run(result);
     }
 

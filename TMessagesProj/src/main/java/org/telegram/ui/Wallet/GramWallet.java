@@ -1683,7 +1683,7 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
             NotificationCenter center = NotificationCenter.getInstance(currentAccount);
             center.postNotificationName(NotificationCenter.walletUpdate, this);
             center.postNotificationName(NotificationCenter.updateInterfaces, 0);
-            center.postNotificationName(NotificationCenter.localProfileMessagesChanged, user.id);
+            center.postNotificationName(NotificationCenter.localProfileMessagesChanged, user.id, id);
             if (whenQueued != null) whenQueued.run(transaction);
             if (whenSent != null) whenSent.run(null);
             return;

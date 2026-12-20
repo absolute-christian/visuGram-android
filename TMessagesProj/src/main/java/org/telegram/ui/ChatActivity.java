@@ -9937,22 +9937,7 @@ public class ChatActivity extends BaseFragment implements
     private LongSparseArray<MessageObject> filteredMessagesDict;
 
     private void putFilteredDate(int index, MessageObject baseMsg) {
-        TLRPC.Message dateMsg = new TLRPC.TL_message();
-        dateMsg.message = LocaleController.formatDateChat(baseMsg.messageOwner.date);
-        dateMsg.id = 0;
-        Calendar calendar = Calendar.getInstance();
-        calendar.setTimeInMillis(((long) baseMsg.messageOwner.date) * 1000);
-        calendar.set(Calendar.HOUR_OF_DAY, 0);
-        calendar.set(Calendar.MINUTE, 0);
-        calendar.set(Calendar.SECOND, 0);
-        calendar.set(Calendar.MILLISECOND, 0);
-        dateMsg.date = (int) (calendar.getTimeInMillis() / 1000);
-        MessageObject dateObj = new MessageObject(currentAccount, dateMsg, false, false);
-        dateObj.type = 10;
-        dateObj.contentType = 1;
-        dateObj.isDateObject = true;
-        dateObj.stableId = getStableIdForDateObject(baseMsg.dateKeyInt);
-        chatAdapter.filteredMessages.add(index, dateObj);
+        chatAdapter.filteredMessages.add(index, createHistoryDate(baseMsg));
     }
 
     private void createHint2MessageObject() {
@@ -23852,6 +23837,8 @@ public class ChatActivity extends BaseFragment implements
             createUnreadMessageAfterId = 0;
         }
 
+        Runnable restoreLocalHistoryScroll = null;
+        boolean localHistoryChanged;
         if (load_type == 1) {
             if (!chatWasReset && messArr.size() != count && (!isCache || currentEncryptedChat != null || forwardEndReached[loadIndex])) {
                 forwardEndReached[loadIndex] = true;
@@ -23865,6 +23852,9 @@ public class ChatActivity extends BaseFragment implements
                 }
                 startLoadFromMessageId = 0;
             }
+            restoreLocalHistoryScroll = captureLocalHistoryScrollAnchor();
+            localHistoryChanged = mergeLoadedLocalProfileHistory();
+            universalNotify |= localHistoryChanged;
             if (newRowsCount > 0 && !chatAdapter.isFiltered) {
                 int top = 0;
                 MessageObject scrollToMessageObject = null;
@@ -23914,6 +23904,11 @@ public class ChatActivity extends BaseFragment implements
                         endReached[loadIndex] = true;
                     }
                 }
+                if (!first && !isFirstLoading && !postponedScroll) {
+                    restoreLocalHistoryScroll = captureLocalHistoryScrollAnchor();
+                }
+                localHistoryChanged = mergeLoadedLocalProfileHistory();
+                universalNotify |= localHistoryChanged;
                 loading = false;
                 if (onChatMessagesLoaded != null) {
                     onChatMessagesLoaded.run();
@@ -24255,7 +24250,10 @@ public class ChatActivity extends BaseFragment implements
             }
         }
         if (chatAdapter != null && universalNotify) {
-            chatAdapter.notifyDataSetChanged(true);
+            chatAdapter.notifyDataSetChanged(!localHistoryChanged);
+            if (localHistoryChanged && restoreLocalHistoryScroll != null) {
+                restoreLocalHistoryScroll.run();
+            }
             if (clearOnLoadAndScrollMessageId >= 0) {
                 final int messageId = clearOnLoadAndScrollMessageId;
                 clearOnLoadAndScrollMessageId = -1;
@@ -24274,46 +24272,182 @@ public class ChatActivity extends BaseFragment implements
         if (isFeedSearch()) {
             feedIntegration().onMessagesLoaded();
         }
-        if (forwardEndReached[0]) {
-            updateLocalProfileMessages();
-        }
     }
 
-    private void updateLocalProfileMessages() {
-        if (chatMode != MODE_DEFAULT || dialog_id == 0 || currentEncryptedChat != null || isThreadChat() || isFeedSearch()) return;
-        ArrayList<TL_stars.SavedStarGift> gifts = LocalGifts.history(currentAccount, dialog_id);
-        ArrayList<MessageObject> transfers = LocalProfile.walletMessages(currentAccount, dialog_id);
-        ArrayList<Integer> remove = new ArrayList<>();
-        for (MessageObject existing : messages) {
-            if ((LocalGifts.isLocal(existing) && gifts.stream().noneMatch(gift -> gift.msg_id == existing.getId()))
-                    || (LocalProfile.isLocalTransfer(existing) && transfers.stream().noneMatch(transfer -> transfer.getId() == existing.getId()))) {
-                remove.add(existing.getId());
+    private boolean canShowLocalProfileHistory() {
+        return chatMode == MODE_DEFAULT && dialog_id != 0 && currentEncryptedChat == null
+                && !isThreadChat() && !isFeedSearch();
+    }
+
+    private Runnable captureLocalHistoryScrollAnchor() {
+        if (chatListView == null || chatLayoutManager == null || chatAdapter == null
+                || chatAdapter.isFiltered || chatLayoutManager.hasPendingScrollPosition()) return null;
+        for (int i = 0; i < chatListView.getChildCount(); i++) {
+            final View child = chatListView.getChildAt(i);
+            final MessageObject row;
+            if (child instanceof ChatMessageCell) {
+                row = ((ChatMessageCell) child).getMessageObject();
+            } else if (child instanceof ChatActionCell) {
+                row = ((ChatActionCell) child).getMessageObject();
+            } else {
+                continue;
             }
+            if (row == null || row.getId() == 0 || row.isSponsored()) continue;
+            final int offset = getScrollingOffsetForView(child);
+            return () -> {
+                if (chatLayoutManager.hasPendingScrollPosition()) return;
+                final int index = messages.indexOf(row);
+                if (index >= 0) {
+                    chatLayoutManager.scrollToPositionWithOffset(chatAdapter.messagesStartRow + index, offset);
+                }
+            };
         }
-        if (!remove.isEmpty()) {
-            processDeletedMessages(remove, ChatObject.isChannel(currentChat) ? -dialog_id : 0, false);
+        return null;
+    }
+
+    private boolean mergeLoadedLocalProfileHistory() {
+        if (!canShowLocalProfileHistory() || !LocalProfile.isEnabled(currentAccount)) return false;
+        return mergeLocalProfileHistory(LocalGifts.history(currentAccount, dialog_id),
+                LocalProfile.walletMessages(currentAccount, dialog_id), 0);
+    }
+
+    private boolean mergeLocalProfileHistory(ArrayList<TL_stars.SavedStarGift> gifts,
+                                             ArrayList<MessageObject> transfers, int liveId) {
+        if (gifts.isEmpty() && transfers.isEmpty()) return false;
+        final boolean olderEndReached = endReached[0] && (mergeDialogId == 0 || endReached[1]);
+        int oldest = Integer.MAX_VALUE;
+        int newest = Integer.MIN_VALUE;
+        for (MessageObject row : messages) {
+            if (row.getId() <= 0 || row.isDateObject || row.isSponsored()) continue;
+            oldest = Math.min(oldest, row.messageOwner.date);
+            newest = Math.max(newest, row.messageOwner.date);
         }
-        if (!forwardEndReached[0] || chatAdapter == null) return;
-        ArrayList<MessageObject> additions = new ArrayList<>();
-        for (int i = gifts.size() - 1; i >= 0; i--) {
-            final TL_stars.SavedStarGift gift = gifts.get(i);
-            if (messagesDict[0].get(gift.msg_id) == null) {
-                additions.add(LocalGifts.asMessage(currentAccount, dialog_id, gift));
+
+        final int fromDate = olderEndReached ? Integer.MIN_VALUE : oldest;
+        final int toDate = forwardEndReached[0] ? Integer.MAX_VALUE : newest;
+        final ArrayList<MessageObject> rows = new ArrayList<>();
+        for (TL_stars.SavedStarGift gift : gifts) {
+            if (gift.msg_id != liveId && gift.date >= fromDate && gift.date <= toDate
+                    && messagesDict[0].get(gift.msg_id) == null) {
+                final MessageObject row = LocalGifts.asMessage(currentAccount, dialog_id, gift);
+                row.playedGiftAnimation = true;
+                rows.add(row);
             }
         }
         for (MessageObject transfer : transfers) {
-            if (messagesDict[0].get(transfer.getId()) == null) additions.add(transfer);
+            final int date = transfer.messageOwner.date;
+            if (transfer.getId() != liveId && date >= fromDate && date <= toDate
+                    && messagesDict[0].get(transfer.getId()) == null) {
+                rows.add(transfer);
+            }
         }
-        if (!additions.isEmpty()) {
-            additions.sort((a, b) -> Integer.compare(a.messageOwner.date, b.messageOwner.date));
-            processNewMessages(additions, false);
+        // Render stored events in the loaded history, without the new-message pipeline.
+        rows.sort(Comparator.comparingInt((MessageObject row) -> row.messageOwner.date)
+                .thenComparingInt(MessageObject::getId));
+        for (MessageObject row : rows) {
+            row.setIsRead();
+            row.stableId = lastStableId++;
+            messagesDict[0].put(row.getId(), row);
+            final int position = findLocalHistoryPosition(row);
+            ArrayList<MessageObject> day = messagesByDays.get(row.dateKey);
+            if (day == null) {
+                day = new ArrayList<>();
+                messagesByDays.put(row.dateKey, day);
+                messagesByDaysSorted.put(row.dateKeyInt, day);
+                messages.add(position, createHistoryDate(row));
+            }
+            int dayIndex = 0;
+            while (dayIndex < day.size() && day.get(dayIndex).messageOwner.date >= row.messageOwner.date) {
+                dayIndex++;
+            }
+            day.add(dayIndex, row);
+            messages.add(position, row);
+        }
+        return !rows.isEmpty();
+    }
+
+    private int findLocalHistoryPosition(MessageObject row) {
+        int index = getSponsoredMessagesCount();
+        for (; index < messages.size(); index++) {
+            final MessageObject candidate = messages.get(index);
+            if (candidate.isSponsored() || candidate.isVideoConversionObject) continue;
+            if (candidate.isDateObject) {
+                if (candidate.messageOwner.date <= row.messageOwner.date) break;
+            } else if (candidate.getId() != 0 && (candidate.messageOwner.date < row.messageOwner.date
+                    || candidate.messageOwner.date == row.messageOwner.date && candidate.getId() < row.getId()
+                    && (LocalGifts.isLocal(candidate) || LocalProfile.isLocalTransfer(candidate)))) {
+                break;
+            }
+        }
+        if (index > 0 && index < messages.size() && messages.get(index - 1).hasValidGroupId()) {
+            final long groupId = messages.get(index - 1).getGroupIdForUse();
+            while (index < messages.size() && messages.get(index).getGroupIdForUse() == groupId) index++;
+        }
+        return index;
+    }
+
+    private MessageObject createHistoryDate(MessageObject row) {
+        final TLRPC.Message message = new TLRPC.TL_message();
+        message.message = LocaleController.formatDateChat(row.messageOwner.date);
+        final Calendar day = Calendar.getInstance();
+        day.setTimeInMillis(row.messageOwner.date * 1000L);
+        day.set(Calendar.HOUR_OF_DAY, 0);
+        day.set(Calendar.MINUTE, 0);
+        day.set(Calendar.SECOND, 0);
+        day.set(Calendar.MILLISECOND, 0);
+        message.date = (int) (day.getTimeInMillis() / 1000);
+        final MessageObject date = new MessageObject(currentAccount, message, false, false);
+        date.type = MessageObject.TYPE_DATE;
+        date.contentType = 1;
+        date.isDateObject = true;
+        date.stableId = getStableIdForDateObject(row.dateKeyInt);
+        return date;
+    }
+
+    private void updateLocalProfileMessages(int liveId) {
+        if (!canShowLocalProfileHistory() || firstLoading || chatAdapter == null) return;
+        final ArrayList<TL_stars.SavedStarGift> gifts = LocalGifts.history(currentAccount, dialog_id);
+        final ArrayList<MessageObject> transfers = LocalProfile.walletMessages(currentAccount, dialog_id);
+        final HashSet<Integer> savedIds = new HashSet<>();
+        MessageObject liveMessage = null;
+        for (TL_stars.SavedStarGift gift : gifts) {
+            savedIds.add(gift.msg_id);
+            if (gift.msg_id == liveId) liveMessage = LocalGifts.asMessage(currentAccount, dialog_id, gift);
+        }
+        for (MessageObject transfer : transfers) {
+            savedIds.add(transfer.getId());
+            if (transfer.getId() == liveId) liveMessage = transfer;
+        }
+        final ArrayList<Integer> staleIds = new ArrayList<>();
+        for (MessageObject row : messages) {
+            if ((LocalGifts.isLocal(row) || LocalProfile.isLocalTransfer(row)) && !savedIds.contains(row.getId())) {
+                staleIds.add(row.getId());
+            }
+        }
+        if (!staleIds.isEmpty()) {
+            processDeletedMessages(staleIds, ChatObject.isChannel(currentChat) ? -dialog_id : 0, false, false);
+        }
+        final int newestPosition = getSponsoredMessagesCount();
+        final boolean showLive = liveMessage != null && forwardEndReached[0]
+                && messagesDict[0].get(liveId) == null
+                && (newestPosition >= messages.size()
+                    || messages.get(newestPosition).messageOwner.date <= liveMessage.messageOwner.date);
+        final Runnable restoreScroll = captureLocalHistoryScrollAnchor();
+        if (mergeLocalProfileHistory(gifts, transfers, showLive ? liveId : 0)) {
+            chatAdapter.notifyDataSetChanged(false);
+            if (!showLive && restoreScroll != null) restoreScroll.run();
+        }
+        if (showLive) {
+            processNewMessages(new ArrayList<>(Collections.singletonList(liveMessage)), false);
         }
     }
 
     private void didReceivedNotification2(int id, int account, final Object... args) {
         if (id == NotificationCenter.localProfileMessagesChanged) {
             long peer = (long) args[0];
-            if (peer == 0 || peer == dialog_id) updateLocalProfileMessages();
+            if (peer == 0 || peer == dialog_id) {
+                updateLocalProfileMessages(args.length > 1 ? (Integer) args[1] : 0);
+            }
         } else if (id == NotificationCenter.invalidateMotionBackground) {
             if (chatListView != null) {
                 chatListView.invalidateViews();
