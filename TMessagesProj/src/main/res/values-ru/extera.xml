@@ -1416,4 +1416,12 @@
     <string name="MaximumReactionsGroupInfo">Ограничьте количество разных реакций, которые можно поставить на сообщение, включая уже отправленные.</string>
     <string name="VisuGramOwnerBadgeText">^1 владелец visuGram</string>
     <string name="VisuGramOwnerBadgeDescription">Владелец visuGram</string>
+    <string name="VisuGramProfileBadgeDescription">Бейдж visuGram</string>
+    <string name="VisuGramWalletCredit">Пополнение баланса</string>
+    <string name="VisuGramWalletDebit">Списание с баланса</string>
+    <string name="VisuGramWalletSync">Синхронизация кошелька</string>
+    <string name="VisuGramWalletLinked">Подключена</string>
+    <string name="VisuGramWalletPairCode">Код подключения</string>
+    <string name="VisuGramWalletPairInfo">Введи одноразовый код для своего аккаунта Telegram.</string>
+    <string name="VisuGramWalletPairError">Не удалось использовать код. Проверь его и повтори попытку.</string>
 </resources>

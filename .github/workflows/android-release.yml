@@ -17,6 +17,8 @@ jobs:
     name: Build Android and publish APK
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    env:
+      VISUGRAM_PANEL_ORIGIN: ${{ vars.VISUGRAM_PANEL_ORIGIN }}
     permissions:
       contents: write
     steps:

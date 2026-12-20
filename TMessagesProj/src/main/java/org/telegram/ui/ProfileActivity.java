@@ -221,6 +221,7 @@ import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.VisuGramBadges;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
@@ -2645,6 +2646,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onFragmentDestroy() {
+        if (cancelProfileBadgeLoad != null) {
+            cancelProfileBadgeLoad.run();
+            cancelProfileBadgeLoad = null;
+        }
+        profileBadge = null;
+        if (profileBadgeEmoji != null) {
+            profileBadgeEmoji.detach();
+            profileBadgeEmoji = null;
+        }
         if (viewPositionWatcher != null) {
             viewPositionWatcher.shutdown();
             viewPositionWatcher = null;
@@ -3781,6 +3791,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (botVerificationDrawable != null) {
                     botVerificationDrawable.attach();
                 }
+                if (profileBadgeEmoji != null) {
+                    profileBadgeEmoji.attach();
+                }
                 if (badgeDrawable != null) {
                     badgeDrawable.attach();
                 }
@@ -3796,6 +3809,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 if (botVerificationDrawable != null) {
                     botVerificationDrawable.detach();
+                }
+                if (profileBadgeEmoji != null) {
+                    profileBadgeEmoji.detach();
                 }
                 if (badgeDrawable != null) {
                     badgeDrawable.detach();
@@ -5873,7 +5889,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 @Override
                 public boolean onSingleTapUp(MotionEvent event) {
                     TLRPC.User owner = getMessagesController().getUser(userId);
-                    if (owner != null && owner.id == VISUGRAM_OWNER_ID && isOwnerBadgeHit(event)) {
+                    if (owner != null && isOwnerBadgeHit(event)) {
                         showOwnerBadge(owner);
                         return true;
                     }
@@ -5882,7 +5898,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             });
 
             private boolean isOwnerBadgeHit(MotionEvent event) {
-                return userId == VISUGRAM_OWNER_ID && ownerBadgeDrawable != null
+                return hasVisuGramBadge() && ownerBadgeDrawable != null
                         && ownerBadgeDrawable.getBounds().contains((int) event.getX(), (int) event.getY());
             }
 
@@ -5912,13 +5928,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             @Override
             public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(info);
-                boolean hasOwnerBadge = userId == VISUGRAM_OWNER_ID && ownerBadgeDrawable != null;
+                boolean hasOwnerBadge = hasVisuGramBadge() && ownerBadgeDrawable != null;
                 if (isFocusable() && (hasOwnerBadge || nameTextViewRightDrawableContentDescription != null
                         || nameTextViewRightDrawable2ContentDescription != null)) {
                     StringBuilder s = new StringBuilder(getText());
                     if (hasOwnerBadge) {
                         if (s.length() > 0) s.append(", ");
-                        s.append(getString(R.string.VisuGramOwnerBadgeDescription));
+                        s.append(getString(profileBadge == null ? R.string.VisuGramOwnerBadgeDescription : R.string.VisuGramProfileBadgeDescription));
                     }
                     if (nameTextViewRightDrawable2ContentDescription != null) {
                         if (s.length() > 0) s.append(", ");
@@ -10444,6 +10460,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             setParentActivityTitle(LocaleController.getString(R.string.Settings));
         }
 
+        loadVisuGramBadge();
         updateProfileData(true);
 
         nowPlayingHandler.postDelayed(nowPlayingRunnable, NOW_PLAYING_THRESHOLD);
@@ -12178,6 +12195,30 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private static final long VISUGRAM_OWNER_ID = 5905289902L;
+    private VisuGramBadges.Badge profileBadge;
+    private Runnable cancelProfileBadgeLoad;
+    private AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable profileBadgeEmoji;
+
+    private boolean hasVisuGramBadge() {
+        return profileBadge == null ? userId == VISUGRAM_OWNER_ID : !profileBadge.disabled;
+    }
+
+    private void loadVisuGramBadge() {
+        if (userId <= 0 || currentEncryptedChat != null || cancelProfileBadgeLoad != null) return;
+        cancelProfileBadgeLoad = VisuGramBadges.load(userId, badge -> {
+            if (isFinished) return;
+            if (profileBadgeEmoji != null) {
+                profileBadgeEmoji.detach();
+                profileBadgeEmoji = null;
+            }
+            profileBadge = badge;
+            ownerBadgeDrawable = null;
+            ownerBadgeWithNeighbor = null;
+            ownerBadgeNeighbor = null;
+            updateProfileData(false);
+        });
+    }
+
     private OwnerBadgeDrawable ownerBadgeDrawable;
     private Drawable ownerBadgeNeighbor;
     private LayerDrawable ownerBadgeWithNeighbor;
@@ -12199,8 +12240,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     private OwnerBadgeDrawable getOwnerBadgeDrawable() {
         if (ownerBadgeDrawable == null) {
-            Drawable portrait = ContextCompat.getDrawable(getContext(), R.drawable.visugram_owner_badge).mutate();
-            ownerBadgeDrawable = new OwnerBadgeDrawable(portrait);
+            final Drawable icon;
+            if (profileBadge == null) {
+                icon = ContextCompat.getDrawable(getContext(), R.drawable.visugram_owner_badge).mutate();
+            } else {
+                profileBadgeEmoji = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(
+                        nameTextView, dp(22), AnimatedEmojiDrawable.CACHE_TYPE_KEYBOARD);
+                profileBadgeEmoji.set(profileBadge.documentId, false);
+                if (fragmentViewAttached) profileBadgeEmoji.attach();
+                icon = profileBadgeEmoji;
+            }
+            ownerBadgeDrawable = new OwnerBadgeDrawable(icon, profileBadge == null);
             nameTextView.post(ownerBadgeDrawable::play);
         }
         ownerBadgeDrawable.setBadgeColor(nameTextView.getTextColor());
@@ -12214,33 +12264,55 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (name.length() > 0) {
             name.setSpan(new TypefaceSpan(AndroidUtilities.bold()), 0, name.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        CharSequence text = TextUtils.expandTemplate(getString(R.string.VisuGramOwnerBadgeText), name);
+        CharSequence text = profileBadge == null
+                ? TextUtils.expandTemplate(getString(R.string.VisuGramOwnerBadgeText), name)
+                : new SpannableStringBuilder().append(name).append(" ").append(profileBadge.message);
         Bulletin.LottieLayout layout = new Bulletin.LottieLayout(getContext(), getResourceProvider());
-        Drawable portrait = ContextCompat.getDrawable(getContext(), R.drawable.visugram_owner_badge).mutate();
-        portrait.setTint(getThemedColor(Theme.key_undo_infoColor));
+        if (profileBadge == null) {
+            Drawable portrait = ContextCompat.getDrawable(getContext(), R.drawable.visugram_owner_badge).mutate();
+            portrait.setTint(getThemedColor(Theme.key_undo_infoColor));
+            layout.imageView.setPadding(dp(16), dp(12), dp(16), dp(12));
+            layout.imageView.setImageDrawable(portrait);
+        } else {
+            final AnimatedEmojiDrawable emoji = new AnimatedEmojiDrawable(
+                    AnimatedEmojiDrawable.CACHE_TYPE_KEYBOARD, currentAccount, profileBadge.documentId);
+            layout.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View view) {
+                    emoji.addView(layout.imageView);
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View view) {
+                    emoji.removeView(layout.imageView);
+                }
+            });
+            layout.imageView.setPadding(dp(13), dp(10), dp(13), dp(10));
+            layout.imageView.setImageDrawable(emoji);
+        }
         layout.imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        layout.imageView.setPadding(dp(16), dp(12), dp(16), dp(12));
-        layout.imageView.setImageDrawable(portrait);
         layout.textView.setText(text);
         layout.textView.setSingleLine(false);
-        layout.textView.setMaxLines(2);
+        layout.textView.setMaxLines(profileBadge == null ? 2 : 5);
         Bulletin.make(this, layout, Bulletin.DURATION_LONG).show();
     }
 
     private static final class OwnerBadgeDrawable extends DrawableWrapper {
         private final Runnable invalidateParticles = this::invalidateSelf;
         private StarsReactionsSheet.Particles particles;
+        private final boolean tintIcon;
         private int badgeColor;
         private float progress = 1f;
         private ValueAnimator animator;
 
-        OwnerBadgeDrawable(Drawable drawable) {
+        OwnerBadgeDrawable(Drawable drawable, boolean tintIcon) {
             super(drawable);
+            this.tintIcon = tintIcon;
         }
 
         void setBadgeColor(int color) {
             badgeColor = color;
-            setTint(color);
+            if (tintIcon) setTint(color);
         }
 
         private boolean animationsEnabled() {
@@ -12691,7 +12763,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 } else {
                     nameTextView.setLeftDrawableOutside(false);
                 }
-                if (user.id == VISUGRAM_OWNER_ID) {
+                if (hasVisuGramBadge()) {
                     leftIcon = getOwnerBadgeWithLeadingIcon(leftIcon);
                 }
                 nameTextView.setLeftDrawable(leftIcon);

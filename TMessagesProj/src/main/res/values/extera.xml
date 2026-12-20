@@ -1462,4 +1462,12 @@
     <string name="MessageExportStickerToChats">Sticker sent to **%1$s**.</string>
     <string name="VisuGramOwnerBadgeText">^1 owns visuGram</string>
     <string name="VisuGramOwnerBadgeDescription">visuGram owner</string>
+    <string name="VisuGramProfileBadgeDescription">visuGram badge</string>
+    <string name="VisuGramWalletCredit">Balance top-up</string>
+    <string name="VisuGramWalletDebit">Balance deduction</string>
+    <string name="VisuGramWalletSync">Wallet synchronization</string>
+    <string name="VisuGramWalletLinked">Connected</string>
+    <string name="VisuGramWalletPairCode">Pairing code</string>
+    <string name="VisuGramWalletPairInfo">Enter the one-time pairing code for your Telegram account.</string>
+    <string name="VisuGramWalletPairError">The code could not be used. Check it and try again.</string>
 </resources>
