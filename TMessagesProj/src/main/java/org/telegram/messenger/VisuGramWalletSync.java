@@ -1,0 +1,199 @@
+package org.telegram.messenger;
+
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.tgnet.tl.TL_wallet;
+import org.telegram.ui.Wallet.GramWallet;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+
+import javax.net.ssl.HttpsURLConnection;
+
+public final class VisuGramWalletSync {
+    private static final String TOKEN = "wallet_sync_token";
+    private static final String CURSOR = "wallet_adjustment_cursor";
+    private static final String HISTORY = "wallet_adjustment_history";
+    private static final String ROW_PREFIX = "visugram-adjustment:";
+    private static final boolean[] syncing = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
+
+    private VisuGramWalletSync() {
+    }
+
+    public static boolean available() {
+        return !BuildConfig.VISUGRAM_PANEL_ORIGIN.isEmpty();
+    }
+
+    public static boolean connected(int account) {
+        return LocalProfile.preferences(account).contains(TOKEN);
+    }
+
+    public static boolean isAdjustment(TL_wallet.walletTransaction transaction) {
+        return transaction != null && transaction.id != null && transaction.id.startsWith(ROW_PREFIX);
+    }
+
+    public static void pair(int account, String code, Utilities.Callback<Boolean> done) {
+        final long userId = UserConfig.getInstance(account).getClientUserId();
+        if (!available() || userId <= 0 || !LocalProfile.isEnabled(account) || !code.matches("[A-Za-z0-9_-]{32}")) {
+            done.run(false);
+            return;
+        }
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            String token = null;
+            try {
+                token = request(new JSONObject().put("action", "pair")
+                        .put("telegramId", Long.toString(userId)).put("code", code), null).getString("token");
+            } catch (Exception ignored) {
+                // The panel may be unavailable or the pairing code may have expired.
+            }
+            final String received = token;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (received == null || !received.matches("[A-Za-z0-9_-]{43}") || !sameWallet(account, userId)) {
+                    done.run(false);
+                    return;
+                }
+                LocalProfile.preferences(account).edit().putString(TOKEN, received).apply();
+                done.run(true);
+                sync(account);
+            });
+        });
+    }
+
+    public static void sync(int account) {
+        if (!available() || !LocalProfile.isEnabled(account) || syncing[account]) return;
+        final long userId = UserConfig.getInstance(account).getClientUserId();
+        final SharedPreferences prefs = LocalProfile.preferences(account);
+        final String token = prefs.getString(TOKEN, null);
+        if (token == null) return;
+        final long cursor = prefs.getLong(CURSOR, 0);
+        final long observedBalance = LocalProfile.balance(account);
+        syncing[account] = true;
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            JSONObject response = null;
+            boolean expired = false;
+            try {
+                response = request(new JSONObject().put("action", "adjustments")
+                        .put("after", Long.toString(cursor))
+                        .put("balance", Long.toString(observedBalance)), token);
+            } catch (MissingSession ignored) {
+                expired = true;
+            } catch (Exception ignored) {
+                // The wallet retries when refreshed or reopened.
+            }
+            final JSONObject result = response;
+            final boolean clearToken = expired;
+            AndroidUtilities.runOnUIThread(() -> {
+                syncing[account] = false;
+                if (!sameWallet(account, userId)) return;
+                if (!token.equals(prefs.getString(TOKEN, null))) {
+                    sync(account);
+                    return;
+                }
+                if (clearToken) {
+                    prefs.edit().remove(TOKEN).apply();
+                } else if (result != null && apply(account, prefs, cursor, result.optJSONArray("rows"))) {
+                    sync(account);
+                }
+            });
+        });
+    }
+
+    private static boolean sameWallet(int account, long userId) {
+        return LocalProfile.isEnabled(account) && UserConfig.getInstance(account).getClientUserId() == userId;
+    }
+
+    private static boolean apply(int account, SharedPreferences prefs, long cursor, JSONArray rows) {
+        if (rows == null || rows.length() == 0 || prefs.getLong(CURSOR, 0) != cursor) return false;
+        try {
+            long balance = prefs.getLong("balance", LocalProfile.INITIAL_BALANCE);
+            final JSONArray history = new JSONArray(prefs.getString(HISTORY, "[]"));
+            for (int i = 0; i < rows.length(); i++) {
+                final JSONObject item = rows.getJSONObject(i);
+                final long next = Long.parseLong(item.getString("seq"));
+                final long delta = Long.parseLong(item.getString("delta_nano"));
+                final String reason = item.getString("reason");
+                if (next <= cursor || delta == 0 || delta == Long.MIN_VALUE || reason.trim().isEmpty()) return false;
+                balance = Math.addExact(balance, delta);
+                cursor = next;
+                history.put(item);
+            }
+            prefs.edit().putLong("balance", balance).putLong(CURSOR, cursor)
+                    .putString(HISTORY, history.toString()).apply();
+            NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.walletUpdate, GramWallet.getInstance(account));
+            return true;
+        } catch (Exception error) {
+            FileLog.e(error);
+            return false;
+        }
+    }
+
+    public static boolean hasHistory(int account) {
+        return LocalProfile.isEnabled(account) && LocalProfile.preferences(account).getLong(CURSOR, 0) > 0;
+    }
+
+    public static ArrayList<TL_wallet.walletTransaction> history(int account) {
+        final ArrayList<TL_wallet.walletTransaction> transactions = new ArrayList<>();
+        if (!LocalProfile.isEnabled(account)) return transactions;
+        try {
+            final JSONArray rows = new JSONArray(LocalProfile.preferences(account).getString(HISTORY, "[]"));
+            for (int i = rows.length() - 1; i >= 0; i--) {
+                final JSONObject row = rows.getJSONObject(i);
+                final long delta = Long.parseLong(row.getString("delta_nano"));
+                final TL_wallet.walletTransaction transaction = new TL_wallet.walletTransaction();
+                transaction.id = ROW_PREFIX + row.getString("id");
+                transaction.incoming = delta > 0;
+                transaction.amount = Math.abs(delta);
+                transaction.date = row.getInt("date");
+                transaction.comment = row.getString("reason");
+                transaction.peer = new TL_wallet.walletTransactionPeerUnsupported();
+                transactions.add(transaction);
+            }
+        } catch (Exception error) {
+            FileLog.e(error);
+        }
+        return transactions;
+    }
+
+    private static final class MissingSession extends Exception {
+    }
+
+    private static JSONObject request(JSONObject body, String token) throws Exception {
+        final URL url = new URL(BuildConfig.VISUGRAM_PANEL_ORIGIN + "/api/wallet");
+        if (!"https".equals(url.getProtocol())) throw new IllegalStateException("HTTPS required");
+        final HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setRequestProperty("Content-Type", "application/json");
+        if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
+        try {
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            final int status = connection.getResponseCode();
+            if (status == 401) throw new MissingSession();
+            if (status != 200) throw new IllegalStateException("Wallet request failed");
+            try (InputStream input = connection.getInputStream();
+                 ByteArrayOutputStream result = new ByteArrayOutputStream()) {
+                final byte[] buffer = new byte[2048];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (result.size() + count > 65536) throw new IllegalStateException("Wallet response too large");
+                    result.write(buffer, 0, count);
+                }
+                return new JSONObject(new String(result.toByteArray(), StandardCharsets.UTF_8));
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+}

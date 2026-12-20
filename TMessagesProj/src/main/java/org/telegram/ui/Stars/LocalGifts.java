@@ -276,7 +276,7 @@ public final class LocalGifts {
                 .putString(giftsKey(dialogId), encode(gifts))
                 .putString(historyKey(dialogId), encode(events))
                 .putInt("next_gift", nextId + 1)
-                .putLong("balance", balance - walletCost)
+                .putLong("balance", prefs.getLong("balance", LocalProfile.INITIAL_BALANCE) - walletCost)
                 .putLong("stars", stars - starsCost)
                 .apply();
         refresh(account, dialogId);

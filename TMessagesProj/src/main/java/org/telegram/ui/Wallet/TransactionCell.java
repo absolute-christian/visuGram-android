@@ -35,6 +35,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.telegram.messenger.VisuGramWalletSync;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
@@ -229,6 +230,7 @@ public class TransactionCell extends FrameLayout implements Theme.Colorable {
     }
 
     public void set(TL_wallet.walletTransaction transaction, SmartWalletAddressFormatter addressFormatter, boolean divider) {
+        final boolean adjustment = VisuGramWalletSync.isAdjustment(transaction);
         final TL_wallet.walletTransaction source = Factory.sourceOf(transaction);
         final boolean sameTransaction = boundTransaction != null && Factory.sameTransaction(boundTransaction, transaction);
         if (!sameTransaction) {
@@ -242,11 +244,16 @@ public class TransactionCell extends FrameLayout implements Theme.Colorable {
         boundSource = source;
         boundTransaction = transaction;
         sending = transaction.pending && !transaction.failed;
-        liveAmountEligible = !transaction.incoming && !transaction.key_change && transaction.nft == null;
+        liveAmountEligible = !adjustment && !transaction.incoming && !transaction.key_change && transaction.nft == null;
         pending = transaction.pending || transaction.failed;
         incoming = transaction.incoming;
 
-        if (transaction.key_change) {
+        if (adjustment) {
+            avatarView.setVisibility(View.GONE);
+            setIconColor(incoming ? IconBackgroundColors.BLUE : IconBackgroundColors.GREEN);
+            iconView.setImageResource(incoming ? R.drawable.wallet_transaction_in : R.drawable.wallet_transaction_out);
+            titleView.setText(getString(incoming ? R.string.VisuGramWalletCredit : R.string.VisuGramWalletDebit));
+        } else if (transaction.key_change) {
             avatarView.setVisibility(View.GONE);
             setIconColor(IconBackgroundColors.GRAY);
             iconView.setImageResource(R.drawable.wallet_transaction_key);
@@ -313,7 +320,9 @@ public class TransactionCell extends FrameLayout implements Theme.Colorable {
         titleView.setMaxWidth(expandedAddress ? Integer.MAX_VALUE : dp(120));
         titleView.getLayoutParams().height = expandedAddress ? LayoutHelper.WRAP_CONTENT : dp(18);
         titleView.requestLayout();
-        if (transaction.failed) {
+        if (adjustment) {
+            subtitleView.setText(transaction.comment);
+        } else if (transaction.failed) {
             subtitleView.setText(getString(R.string.WalletFailedTransfer));
         } else if (transaction.key_change || transaction.peer instanceof TL_wallet.walletTransactionPeerOnramp) {
 

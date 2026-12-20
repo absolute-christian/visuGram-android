@@ -31,6 +31,7 @@ import org.telegram.messenger.LocaleController.getString
 import org.telegram.messenger.MessagesController
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
+import org.telegram.messenger.VisuGramWalletSync
 import org.telegram.tgnet.ConnectionsManager
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
@@ -69,7 +70,8 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
         ARCHIVE_ON_PULL,
         DISABLE_UNARCHIVE_SWIPE,
         DISABLE_NOTIFICATION_DELAY,
-        LOCAL_PROFILE;
+        LOCAL_PROFILE,
+        WALLET_SYNC;
 
         val id: Int = ordinal + 1
     }
@@ -135,6 +137,10 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
 
         items.add(UItem.asHeader(getString(R.string.MainTabsProfile)))
         items.add(uCheck(GeneralItem.LOCAL_PROFILE, getString(R.string.LocalProfileSetting), LocalProfile.isEnabled(currentAccount)))
+        if (LocalProfile.isEnabled(currentAccount) && VisuGramWalletSync.available()) {
+            items.add(uButton(GeneralItem.WALLET_SYNC, getString(R.string.VisuGramWalletSync),
+                value = if (VisuGramWalletSync.connected(currentAccount)) getString(R.string.VisuGramWalletLinked) else null))
+        }
         items.add(uCheck(GeneralItem.RELATIVE_LAST_SEEN, getString(R.string.RelativeLastSeen), relativeLastSeen, LocaleController.formatDateOnline(fiveMinutesAgo.toLong(), null, BooleanArray(1)), linkAlias = "relativeLastSeen", multiline = false))
         items.add(uCheck(GeneralItem.HIDE_PHONE_NUMBER, getString(R.string.HidePhoneNumber), hidePhoneNumber, linkAlias = "hidePhoneNumber"))
         items.add(uButton(GeneralItem.DEFAULT_PROFILE_TAB, getString(R.string.DefaultProfileTab), value = profileTabs[defaultProfileTab.ordinal], linkAlias = "defaultProfileTab"))
@@ -148,12 +154,60 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
         items.add(UItem.asShadow(getString(R.string.DisableUnarchiveSwipeInfo)))
     }
 
+    private fun showWalletPairing() {
+        val context = parentActivity ?: return
+        if (!LocalProfile.isEnabled(currentAccount)) return
+        val input = EditTextBoldCursor(context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+            hint = getString(R.string.VisuGramWalletPairCode)
+            setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourceProvider))
+            setHintTextColor(Theme.getColor(Theme.key_dialogTextHint, resourceProvider))
+        }
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(input, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24f, 0f, 24f, 12f))
+        }
+        var pairing = false
+        val dialog = AlertDialog.Builder(context, resourceProvider)
+            .setTitle(getString(R.string.VisuGramWalletSync))
+            .setMessage(getString(R.string.VisuGramWalletPairInfo))
+            .setView(container)
+            .setNegativeButton(getString(R.string.Cancel), null)
+            .setPositiveButton(getString(R.string.Done)) { dialogInterface, _ ->
+                if (pairing) return@setPositiveButton
+                val code = input.text.toString().trim()
+                if (!code.matches(Regex("[A-Za-z0-9_-]{32}"))) {
+                    input.error = getString(R.string.VisuGramWalletPairError)
+                    return@setPositiveButton
+                }
+                pairing = true
+                VisuGramWalletSync.pair(currentAccount, code) { success ->
+                    pairing = false
+                    if (success) {
+                        dialogInterface.dismiss()
+                        listView.adapter.update(true)
+                    } else {
+                        input.error = getString(R.string.VisuGramWalletPairError)
+                    }
+                }
+            }
+            .create()
+        dialog.setDismissDialogByButtons(false)
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setOnClickListener { dialog.dismiss() }
+        }
+        dialog.setOnDismissListener { AndroidUtilities.hideKeyboard(input) }
+        showDialog(dialog)
+    }
+
     override fun onClick(item: UItem, view: View, position: Int, x: Float, y: Float) {
         if (item.id <= 0 || item.id > GeneralItem.entries.size) return
         val clickedItem = GeneralItem.entries[item.id - 1]
         when (clickedItem) {
             GeneralItem.LOCAL_PROFILE ->
                 toggleBooleanSettingAndRefresh(item) { LocalProfile.setEnabled(currentAccount, it) }
+            GeneralItem.WALLET_SYNC -> showWalletPairing()
             GeneralItem.SHOW_TRANSLATE_BUTTON -> {
                 toggleBooleanSettingAndRefresh(item) { enabled -> messagesController.translateController.isContextTranslateEnabled = enabled }
                 handleContextTranslateClick()

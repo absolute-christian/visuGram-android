@@ -106,7 +106,7 @@ public final class LocalProfile {
     }
 
     public static long balance(int account) {
-        return preferences(account).getLong("balance", INITIAL_BALANCE);
+        return Math.max(0, preferences(account).getLong("balance", INITIAL_BALANCE));
     }
 
     public static long received(int account, long userId) {

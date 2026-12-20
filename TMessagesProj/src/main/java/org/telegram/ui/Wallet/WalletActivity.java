@@ -77,6 +77,7 @@ import com.google.zxing.EncodeHintType;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
 import org.telegram.messenger.LocalProfile;
+import org.telegram.messenger.VisuGramWalletSync;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
@@ -1166,6 +1167,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
     private boolean shouldShowLearnCells() {
         return !hasCollectibles && transactionsList != null
                 && transactionsList.allTransactions.isEmpty()
+                && !VisuGramWalletSync.hasHistory(currentAccount)
                 && !transactionsList.isLoading()
                 && transactionsList.isEndReached();
     }
@@ -1584,6 +1586,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
     @Override
     public void onPause() {
         super.onPause();
+        AndroidUtilities.cancelRunOnUIThread(refreshWalletAdjustments);
         destroyScanOverlay(); // the camera does not stay on in the background
     }
 
@@ -3495,6 +3498,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         if (account != currentAccount) return;
         if (id == NotificationCenter.walletUpdate && balanceView != null) {
             update();
+            if (listView != null && LocalProfile.isEnabled(currentAccount)) updateHistory(true);
             for (Runnable callback : updateRunnables) {
                 callback.run();
             }
@@ -3706,10 +3710,20 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
     private void fillTransactions(ArrayList<UItem> items, UniversalAdapter adapter) {
         // Keep one background while transaction rows animate in and out.
         adapter.whiteSectionStart();
-        final boolean hasTransactions = transactionsList != null && !transactionsList.allTransactions.isEmpty();
-        if (hasTransactions) {
-            for (int i = 0; i < transactionsList.allTransactions.size(); i++) {
-                items.add(TransactionCell.Factory.of(transactionsList.allTransactions.get(i), transactionsList.addressFormatter));
+        final ArrayList<TL_wallet.walletTransaction> adjustments = VisuGramWalletSync.history(currentAccount);
+        boolean hasTransactions = false;
+        if (transactionsList != null) {
+            final ArrayList<TL_wallet.walletTransaction> rows;
+            if (adjustments.isEmpty()) {
+                rows = transactionsList.allTransactions;
+            } else {
+                adjustments.addAll(transactionsList.allTransactions);
+                adjustments.sort((a, b) -> Integer.compare(b.date, a.date));
+                rows = adjustments;
+            }
+            hasTransactions = !rows.isEmpty();
+            for (TL_wallet.walletTransaction transaction : rows) {
+                items.add(TransactionCell.Factory.of(transaction, transactionsList.addressFormatter));
             }
         }
         if (transactionsList != null && (transactionsList.isLoading() || !transactionsList.hasEndReached())) {
@@ -3726,9 +3740,21 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         }
     }
 
+    private final Runnable refreshWalletAdjustments = new Runnable() {
+        @Override
+        public void run() {
+            VisuGramWalletSync.sync(currentAccount);
+            if (VisuGramWalletSync.connected(currentAccount) && LocalProfile.isEnabled(currentAccount)) {
+                AndroidUtilities.runOnUIThread(this, 30000);
+            }
+        }
+    };
+
     @Override
     public void onResume() {
         super.onResume();
+        AndroidUtilities.cancelRunOnUIThread(refreshWalletAdjustments);
+        refreshWalletAdjustments.run();
         if (actionBar != null) {
             actionBar.post(this::attachBalanceOverlay);
         }
@@ -3824,6 +3850,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
 
     @Override
     public void onFragmentDestroy() {
+        AndroidUtilities.cancelRunOnUIThread(refreshWalletAdjustments);
         destroyScanOverlay();
         AndroidUtilities.cancelRunOnUIThread(hideCardFloat);
         if (cardFloatAnimator != null) cardFloatAnimator.cancel();
@@ -3862,7 +3889,17 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
             return;
         }
         if (item.object instanceof TL_wallet.walletTransaction) {
-            openTransactionSheet(getContext(), currentAccount, (TL_wallet.walletTransaction) item.object, null, null, getResourceProvider());
+            final TL_wallet.walletTransaction transaction = (TL_wallet.walletTransaction) item.object;
+            if (VisuGramWalletSync.isAdjustment(transaction)) {
+                showDialog(new AlertDialog.Builder(getContext(), getResourceProvider())
+                        .setTitle(getString(transaction.incoming ? R.string.VisuGramWalletCredit : R.string.VisuGramWalletDebit))
+                        .setMessage((transaction.incoming ? "+" : "−") + GramWallet.formatGramsWithUnit(transaction.amount)
+                                + "\n\n" + transaction.comment)
+                        .setPositiveButton(getString(R.string.OK), null)
+                        .create());
+            } else {
+                openTransactionSheet(getContext(), currentAccount, transaction, null, null, getResourceProvider());
+            }
         }
     }
 
