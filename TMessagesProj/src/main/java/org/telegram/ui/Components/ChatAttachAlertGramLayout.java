@@ -47,6 +47,7 @@ import androidx.dynamicanimation.animation.SpringForce;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -567,6 +568,15 @@ public class ChatAttachAlertGramLayout extends ChatAttachAlert.AttachAlertLayout
     }
 
     private void loadRecipientAddress() {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            TLRPC.UserFull profile = MessagesController.getInstance(currentAccount).getUserFull(recipientUser.id);
+            recipientAddress = profile != null && profile.wallet_card != null ? profile.wallet_card.address : null;
+            loadingAddress = false;
+            walletUnavailable = false;
+            recipientView.setRecipient(recipientUser, recipientAddress);
+            updateAmount();
+            return;
+        }
         loadingAddress = true;
         GramWallet.getInstance(currentAccount).resolveWallet(
             recipientUser,
@@ -589,7 +599,7 @@ public class ChatAttachAlertGramLayout extends ChatAttachAlert.AttachAlertLayout
     }
 
     private void loadFee() {
-        if (destroyed || TextUtils.isEmpty(recipientAddress)) {
+        if (destroyed || LocalProfile.isEnabled(currentAccount) || TextUtils.isEmpty(recipientAddress)) {
             return;
         }
         if (cancelFeeLoading != null) {
@@ -1110,7 +1120,8 @@ public class ChatAttachAlertGramLayout extends ChatAttachAlert.AttachAlertLayout
             AndroidUtilities.shakeViewSpring(amountEdit, shakeDp = -shakeDp);
             return;
         }
-        final boolean valid = WalletEngine2.isValidAddress(recipientAddress) && amount <= balance;
+        final boolean local = LocalProfile.isEnabled(currentAccount);
+        final boolean valid = (local ? recipientUser != null : WalletEngine2.isValidAddress(recipientAddress)) && amount > 0 && amount <= balance;
 
         showError(!TextUtils.isEmpty(amountEdit.getText()) && amount > balance, true);
 
@@ -1133,7 +1144,8 @@ public class ChatAttachAlertGramLayout extends ChatAttachAlert.AttachAlertLayout
         final GramWallet wallet = GramWallet.getInstance(currentAccount);
         final long amount = getGramNanoAmount();
         final long balance = wallet.getBalance();
-        if (!WalletEngine2.isValidAddress(recipientAddress) || amount <= 0) {
+        final boolean local = LocalProfile.isEnabled(currentAccount);
+        if ((local ? recipientUser == null : !WalletEngine2.isValidAddress(recipientAddress)) || amount <= 0) {
             return;
         }
         final long minAmount = MessagesController.getInstance(currentAccount).config.walletTransferMinNanos.get();
@@ -1154,7 +1166,7 @@ public class ChatAttachAlertGramLayout extends ChatAttachAlert.AttachAlertLayout
 
         final MessagesController messagesController = MessagesController.getInstance(currentAccount);
         final long neededStars = messagesController.getSendPaidMessagesStars(recipientUser.id);
-        sendToWallet = messagesController.config.walletPaidMessageRecipientMessageAmountCheck.get()
+        sendToWallet = !local && messagesController.config.walletPaidMessageRecipientMessageAmountCheck.get()
                 && neededStars > 0 && amount / 1_000_000_000.0 * messagesController.config.tonUsdRate.get()
                 < neededStars / 1000.0 * messagesController.starsUsdWithdrawRate1000;
 

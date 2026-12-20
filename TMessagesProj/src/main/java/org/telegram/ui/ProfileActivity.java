@@ -12215,9 +12215,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             name.setSpan(new TypefaceSpan(AndroidUtilities.bold()), 0, name.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         CharSequence text = TextUtils.expandTemplate(getString(R.string.VisuGramOwnerBadgeText), name);
+        Bulletin.LottieLayout layout = new Bulletin.LottieLayout(getContext(), getResourceProvider());
         Drawable portrait = ContextCompat.getDrawable(getContext(), R.drawable.visugram_owner_badge).mutate();
-        portrait.setTint(getThemedColor(Theme.key_dialogTextBlack));
-        BulletinFactory.of(this).createSimpleBulletin(portrait, text).show();
+        portrait.setTint(getThemedColor(Theme.key_undo_infoColor));
+        layout.imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        layout.imageView.setPadding(dp(16), dp(12), dp(16), dp(12));
+        layout.imageView.setImageDrawable(portrait);
+        layout.textView.setText(text);
+        layout.textView.setSingleLine(false);
+        layout.textView.setMaxLines(2);
+        Bulletin.make(this, layout, Bulletin.DURATION_LONG).show();
     }
 
     private static final class OwnerBadgeDrawable extends DrawableWrapper {

@@ -723,12 +723,15 @@ public class WalletCardComponent extends FrameLayout implements NotificationCent
         setCardBalance(wallet.currentAccount, nanotons);
     }
 
+    private SpannableString profileBalanceIcon;
+
     private void setCardBalance(int account, long nanotons) {
+        if (profileBalanceIcon == null) {
+            profileBalanceIcon = new SpannableString("G");
+            profileBalanceIcon.setSpan(createBalanceDiamondSpan(), 0, profileBalanceIcon.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         final SpannableStringBuilder text = new SpannableStringBuilder();
-        final SpannableString icon = new SpannableString("GRAM");
-        icon.setSpan(createBalanceDiamondSpan(), 0, icon.length(),
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        text.append(icon).append(" ");
+        text.append(profileBalanceIcon).append(" ");
         text.append(formatBalance(nanotons));
         text.append(" ");
         final int labelStart = text.length();

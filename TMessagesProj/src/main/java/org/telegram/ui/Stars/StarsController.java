@@ -2887,12 +2887,36 @@ public class StarsController {
         }));
     }
 
+    private static final long LOCAL_RESALE_FORM_ID = Long.MIN_VALUE;
+
     @Deprecated
     public void getResellingGiftForm(TL_stars.StarGift gift, long dialogId, Utilities.Callback<TLRPC.TL_payments_paymentFormStarGift> whenDone) {
         getResellingGiftForm(gift, dialogId, null, true, whenDone);
     }
 
     public void getResellingGiftForm(TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback<TLRPC.TL_payments_paymentFormStarGift> whenDone) {
+        if (LocalProfile.isEnabled(currentAccount)) {
+            if (gift == null || dialogId == 0 || (gift.resale_ton_only && !ton)) {
+                if (whenDone != null) whenDone.run(null);
+                return;
+            }
+            AmountUtils.Amount quote = gift.getResellAmount(ton ? AmountUtils.Currency.TON : AmountUtils.Currency.STARS);
+            long price = ton ? quote.asNano() : quote.asDecimal();
+            if (price <= 0) {
+                bulletinError("NO_PAYMENT_FORM");
+                if (whenDone != null) whenDone.run(null);
+                return;
+            }
+            TLRPC.TL_labeledPrice line = new TLRPC.TL_labeledPrice();
+            line.amount = price;
+            TLRPC.TL_payments_paymentFormStarGift form = new TLRPC.TL_payments_paymentFormStarGift();
+            form.form_id = LOCAL_RESALE_FORM_ID;
+            form.invoice = new TLRPC.TL_invoice();
+            form.invoice.currency = ton ? "TON" : "XTR";
+            form.invoice.prices.add(line);
+            if (whenDone != null) whenDone.run(form);
+            return;
+        }
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2956,9 +2980,13 @@ public class StarsController {
     }
 
     public void buyResellingGift(TLRPC.TL_payments_paymentFormStarGift form, TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback2<Boolean, String> whenDone) {
+        if (form != null && form.form_id == LOCAL_RESALE_FORM_ID && !LocalProfile.isEnabled(currentAccount)) {
+            if (whenDone != null) whenDone.run(false, LocalProfile.PAYMENT_BLOCKED);
+            return;
+        }
         if (LocalProfile.isEnabled(currentAccount) && gift != null) {
             long price = form != null ? getFormStarsPrice(form) : 0;
-            boolean success = form != null && LocalGifts.save(currentAccount, dialogId, gift, message, hideMyName, null,
+            boolean success = price > 0 && LocalGifts.save(currentAccount, dialogId, gift, message, hideMyName, null,
                     ton ? 0 : price, ton ? price : 0) != null;
             if (whenDone != null) whenDone.run(success, success ? null : "BALANCE_TOO_LOW");
             if (success) showLocalGiftSent(dialogId);

@@ -1663,10 +1663,29 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                       TL_wallet.nftItem collectible, String domain, Utilities.Callback<String> whenSent,
                       Utilities.Callback<TL_wallet.walletTransaction> whenQueued, GramWalletTonConnect.Transaction raw) {
         if (LocalProfile.isEnabled(currentAccount)) {
-            LocalProfile.showBlocked(currentAccount);
-            if (whenSent != null) {
-                whenSent.run(LocaleController.getString(R.string.LocalProfilePaymentBlocked));
+            if (user == null || collectible != null || raw != null || !TextUtils.isEmpty(domain)) {
+                LocalProfile.showBlocked(currentAccount);
+                if (whenSent != null) whenSent.run(LocalProfile.PAYMENT_BLOCKED);
+                return;
             }
+            int date = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+            int id = LocalProfile.transfer(currentAccount, user.id, amount, address, comment, date);
+            if (id == 0) {
+                if (whenSent != null) whenSent.run("BALANCE_TOO_LOW");
+                return;
+            }
+            TL_wallet.walletTransaction transaction = new TL_wallet.walletTransaction();
+            transaction.localMessageId = id;
+            transaction.amount = amount;
+            transaction.comment = comment;
+            transaction.date = date;
+            transaction.peer = createRecipientPeer(user, address == null ? "" : address, null);
+            NotificationCenter center = NotificationCenter.getInstance(currentAccount);
+            center.postNotificationName(NotificationCenter.walletUpdate, this);
+            center.postNotificationName(NotificationCenter.updateInterfaces, 0);
+            center.postNotificationName(NotificationCenter.localProfileMessagesChanged, user.id);
+            if (whenQueued != null) whenQueued.run(transaction);
+            if (whenSent != null) whenSent.run(null);
             return;
         }
         final String sourceAddress = getAddress();

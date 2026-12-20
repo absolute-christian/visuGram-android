@@ -39,7 +39,7 @@ public final class LocalProfile {
         preferences(account).edit().putBoolean("enabled", enabled).apply();
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.starBalanceUpdated);
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
-        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localGiftsChanged, 0L);
+        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, 0L);
         org.telegram.ui.Stars.StarsController.getInstance(account).refreshLocalGiftLists();
     }
 
@@ -113,20 +113,73 @@ public final class LocalProfile {
         return preferences(account).getLong("received_" + userId, 0);
     }
 
-    public static synchronized boolean transfer(int account, long userId, long amount) {
+    private static final int FIRST_TRANSFER_ID = -1_999_999_999;
+    private static final int END_TRANSFER_ID = -1_900_000_000;
+
+    public static boolean isLocalTransfer(MessageObject message) {
+        return message != null && message.getId() >= FIRST_TRANSFER_ID && message.getId() < END_TRANSFER_ID
+                && message.messageOwner.action instanceof TLRPC.TL_messageActionGramTransfer;
+    }
+
+    public static synchronized int transfer(int account, long userId, long amount, String address, String comment, int date) {
         if (!isEnabled(account) || userId <= 0 || userId == UserConfig.getInstance(account).getClientUserId() || amount <= 0) {
-            return false;
+            return 0;
         }
+        SharedPreferences prefs = preferences(account);
         long balance = balance(account);
         long received = received(account, userId);
-        if (amount > balance || received > Long.MAX_VALUE - amount) {
-            return false;
+        int id = prefs.getInt("next_wallet_transfer", FIRST_TRANSFER_ID);
+        if (amount > balance || received > Long.MAX_VALUE - amount || id < FIRST_TRANSFER_ID || id >= END_TRANSFER_ID) {
+            return 0;
         }
-        preferences(account).edit()
-                .putLong("balance", balance - amount)
-                .putLong("received_" + userId, received + amount)
-                .apply();
-        return true;
+        String historyKey = "wallet_transfers_" + userId;
+        try {
+            JSONArray history = new JSONArray(prefs.getString(historyKey, "[]"));
+            history.put(new JSONObject().put("id", id).put("amount", amount).put("date", date)
+                    .put("address", address == null ? "" : address).put("comment", comment == null ? "" : comment));
+            prefs.edit()
+                    .putLong("balance", balance - amount)
+                    .putLong("received_" + userId, received + amount)
+                    .putInt("next_wallet_transfer", id + 1)
+                    .putString(historyKey, history.toString())
+                    .apply();
+            return id;
+        } catch (JSONException error) {
+            FileLog.e(error);
+            return 0;
+        }
+    }
+
+    public static ArrayList<MessageObject> walletMessages(int account, long userId) {
+        ArrayList<MessageObject> messages = new ArrayList<>();
+        if (!isEnabled(account) || userId <= 0) return messages;
+        try {
+            JSONArray history = new JSONArray(preferences(account).getString("wallet_transfers_" + userId, "[]"));
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject record = history.getJSONObject(i);
+                TLRPC.TL_messageService message = new TLRPC.TL_messageService();
+                message.id = message.local_id = record.getInt("id");
+                message.dialog_id = userId;
+                message.out = true;
+                message.from_id = new TLRPC.TL_peerUser();
+                message.from_id.user_id = UserConfig.getInstance(account).getClientUserId();
+                message.flags |= 256;
+                message.peer_id = new TLRPC.TL_peerUser();
+                message.peer_id.user_id = userId;
+                message.date = record.getInt("date");
+                message.message = "";
+                TLRPC.TL_messageActionGramTransfer action = new TLRPC.TL_messageActionGramTransfer();
+                action.amount = record.getLong("amount");
+                action.peer_address = record.getString("address");
+                action.comment = record.getString("comment");
+                action.transaction_id = "";
+                message.action = action;
+                messages.add(new MessageObject(account, message, false, true));
+            }
+        } catch (JSONException error) {
+            FileLog.e(error);
+        }
+        return messages;
     }
 
     public static void showBlocked(int account) {

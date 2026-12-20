@@ -95,6 +95,7 @@ import com.exteragram.messenger.utils.system.SystemUtils;
 import com.exteragram.messenger.utils.text.LocaleUtils;
 import com.exteragram.messenger.translator.TranslatorUtils;
 
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ChatObject;
@@ -7053,7 +7054,9 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
                 final boolean paidUser = user != null && ((ChatActivity) baseFragment).getMessagesController().getSendPaidMessagesStars(user.id) > 0;
                 galleryButton = buttonsCount++;
                 documentButton = buttonsCount++;
-                if (MessagesController.getInstance(currentAccount).config.walletAvailable.get() && ((ChatActivity) baseFragment).getChatMode() == ChatActivity.MODE_DEFAULT && isMoneyTabRecipient(user)) {
+                if (baseFragment instanceof ChatActivity && ((ChatActivity) baseFragment).getChatMode() == ChatActivity.MODE_DEFAULT
+                        && (MessagesController.getInstance(currentAccount).config.walletAvailable.get() || LocalProfile.isEnabled(currentAccount))
+                        && isMoneyTabRecipient(user)) {
                     moneyButton = buttonsCount++;
                 }
 

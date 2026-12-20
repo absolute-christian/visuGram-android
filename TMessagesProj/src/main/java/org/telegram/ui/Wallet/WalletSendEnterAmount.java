@@ -1989,7 +1989,7 @@ public class WalletSendEnterAmount extends UniversalFragment implements Notifica
                     queuedTransaction, callback);
             return chatSendTransition.animator();
         }
-        if (!isOpen && sendDestination != null && queuedTransaction != null && amountInput != null
+        if (!isOpen && !LocalProfile.isEnabled(currentAccount) && sendDestination != null && queuedTransaction != null && amountInput != null
                 && fragmentView != null && fragmentView.getParent() instanceof View && getParentLayout() != null) {
             sendTransition = new WalletSendTransition(getParentLayout().getView(),
                     (View) fragmentView.getParent(), amountInput.getDiamondView(), sendDestination,
@@ -2003,23 +2003,9 @@ public class WalletSendEnterAmount extends UniversalFragment implements Notifica
         if (!sendButton.isEnabled() || sendButton.isLoading()) return;
         final GramWallet wallet = GramWallet.getInstance(currentAccount);
         long _amount = getGramNanoAmount();
-        if (LocalProfile.isEnabled(currentAccount)) {
-            if (recipientUser == null || !LocalProfile.transfer(currentAccount, recipientUser.id, _amount)) {
-                LocalProfile.showBlocked(currentAccount);
-                return;
-            }
-            hideAmountKeyboard();
-            getNotificationCenter().postNotificationName(NotificationCenter.walletUpdate, wallet);
-            getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, 0);
-            if (openChat) {
-                returnToChat();
-            } else {
-                returnToWallet();
-            }
-            return;
-        }
+        final boolean local = LocalProfile.isEnabled(currentAccount);
         final long balance = wallet.getBalance();
-        if (loadingRecipient || !WalletEngine2.isValidRecipientAddress(getAddress()) || _amount <= 0) {
+        if (loadingRecipient || (local ? recipientUser == null : !WalletEngine2.isValidRecipientAddress(getAddress())) || _amount <= 0) {
             return;
         }
         final long minAmount = MessagesController.getInstance(currentAccount).config.walletTransferMinNanos.get();

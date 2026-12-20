@@ -3479,7 +3479,6 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         }
 
         updateBalance(wallet.getBalance());
-        if (local && card != null) card.update(wallet);
         if (nftsList != null && !nftsList.isLoaded() && !nftsList.isLoading() && nftsList.getError() == null) {
             nftsList.load();
         }
