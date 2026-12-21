@@ -247,6 +247,7 @@ public final class VisuGramSync {
         final long worn = prefs.getLong("profile_gift", 0);
         final String wornKey = worn == 0 ? null : giftKey(account, worn);
         final ArrayList<Work> pending = outbox(prefs);
+        final long queuedSequence = prefs.getLong("sync_queue_seq", 0);
         final TLRPC.User self = UserConfig.getInstance(account).getCurrentUser();
         final boolean needsWalletImport = !prefs.getBoolean("sync_wallet_bootstrapped", false);
         final boolean sendIdentity = self != null && System.currentTimeMillis() - session.lastIdentity > 300000;
@@ -327,7 +328,8 @@ public final class VisuGramSync {
                                 LocaleController.getString(R.string.VisuGramSyncRejected)).show();
                     }
                 }
-                if (result != null && (pending.size() > 40 && completed.size() == 40 || currentGeneration != generation)) {
+                if (result != null && (pending.size() > 40 && completed.size() == 40 || currentGeneration != generation
+                        || prefs.getLong("sync_queue_seq", 0) != queuedSequence)) {
                     refresh(account);
                 } else if (!completed.isEmpty() || wroteProfile) {
                     reloadVisible(account, session);
