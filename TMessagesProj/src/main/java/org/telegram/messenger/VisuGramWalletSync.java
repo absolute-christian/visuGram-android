@@ -53,17 +53,12 @@ public final class VisuGramWalletSync {
         if (paused) VisuGramSync.clearViews(account);
         LocalProfile.setEnabled(account, LocalProfile.isEnabled(account));
         if (!paused) {
-            VisuGramInboxWorker.schedule();
             VisuGramSync.pollInbox(account, null);
         }
     }
 
     public static boolean isAdjustment(TL_wallet.walletTransaction transaction) {
         return transaction != null && transaction.id != null && transaction.id.startsWith(ROW_PREFIX);
-    }
-
-    public static boolean isAdminCredit(TL_wallet.walletTransaction transaction) {
-        return isAdjustment(transaction) && transaction.incoming;
     }
 
     public static void loadOwner(int account, Utilities.Callback<String> done) {
@@ -158,7 +153,6 @@ public final class VisuGramWalletSync {
                 .remove(TELEGRAM_PROOF).remove(TELEGRAM_EXPIRES).apply();
         VisuGramSync.clearViews(account);
         LocalProfile.setEnabled(account, true);
-        VisuGramInboxWorker.schedule();
         VisuGramSync.pollInbox(account, null);
         sync(account);
     }
@@ -259,6 +253,7 @@ public final class VisuGramWalletSync {
                 }
                 if (clearToken) {
                     prefs.edit().remove(TOKEN).apply();
+                    VisuGramSync.updateScheduling();
                 } else if (result != null && apply(account, prefs, cursor, result.optJSONArray("rows"))) {
                     sync(account);
                 }
@@ -311,14 +306,10 @@ public final class VisuGramWalletSync {
                 transaction.amount = Math.abs(delta);
                 transaction.date = row.getInt("date");
                 transaction.comment = row.getString("reason");
-                if (transaction.incoming) {
-                    final TL_wallet.walletTransactionPeerUser sender = new TL_wallet.walletTransactionPeerUser();
-                    sender.user_id = OWNER_ID;
-                    sender.address = "";
-                    transaction.peer = sender;
-                } else {
-                    transaction.peer = new TL_wallet.walletTransactionPeerUnsupported();
-                }
+                final TL_wallet.walletTransactionPeerUser administrator = new TL_wallet.walletTransactionPeerUser();
+                administrator.user_id = OWNER_ID;
+                administrator.address = "";
+                transaction.peer = administrator;
                 transactions.add(transaction);
             }
         } catch (Exception error) {

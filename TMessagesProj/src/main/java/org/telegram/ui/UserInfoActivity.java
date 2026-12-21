@@ -18,6 +18,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.text.InputType;
 import android.widget.TextView;
 
 import com.exteragram.messenger.ExteraConfig;
@@ -48,6 +49,9 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.Premium.LimitPreviewView;
+import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Business.BusinessChatbotController;
@@ -304,6 +308,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private static final int BUTTON_AI = 6;
     private static final int INFO_PHONE = 7;
     private static final int INFO_COLLECTIBLE_PHONE = 190;
+    private static final int INFO_RATING = 191;
     private static final int INFO_USERNAME = 8;
     private static final int INFO_BIRTHDAY = 9;
     private static final int BUTTON_ADD_ACCOUNT = 10;
@@ -383,6 +388,12 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             items.add(SettingsActivity.SettingCell.Factory.of(INFO_USERNAME, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.filled_chatlist_mention, "@" + LocalProfile.displayedUsername(currentAccount, user), getString(R.string.Username)));
         } else {
             items.add(SettingsActivity.SettingCell.Factory.of(INFO_USERNAME, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.filled_chatlist_mention, getString(R.string.AddUsername), null));
+        }
+        if (LocalProfile.isEnabled(currentAccount)) {
+            final TL_stars.Tl_starsRating rating = LocalProfile.rating(currentAccount, getUserConfig().getClientUserId());
+            items.add(SettingsActivity.SettingCell.Factory.of(INFO_RATING, IconBackgroundColors.ORANGE.top,
+                    IconBackgroundColors.ORANGE.bottom, R.drawable.filled_rating_crown, getString(R.string.StarRatingTitle),
+                    rating == null ? null : Integer.toString(rating.level)));
         }
         birthdayRow = items.size();
         if (birthday != null) {
@@ -575,11 +586,90 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             if (!LocalProfile.isEnabled(currentAccount)) {
                 presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
             }
+        } else if (item.id == INFO_RATING) {
+            showRatingEditor();
         } else if (item.id == INFO_USERNAME) {
             presentFragment(new ChangeUsernameActivity());
         } else if (item.id == BUTTON_LOGOUT) {
             presentFragment(new LogoutActivity());
         }
+    }
+
+    private void showRatingEditor() {
+        final Context context = getContext();
+        if (context == null) return;
+        final long user = getUserConfig().getClientUserId();
+        final TL_stars.Tl_starsRating local = LocalProfile.rating(currentAccount, user);
+        final TLRPC.UserFull userFull = getMessagesController().getUserFull(user);
+        final TL_stars.Tl_starsRating original = local != null ? local : userFull == null ? null : userFull.stars_rating;
+        final TL_stars.Tl_starsRating seed = new TL_stars.Tl_starsRating();
+        seed.level = original == null ? 1 : Math.max(1, original.level);
+        seed.stars = original == null ? 0 : Math.max(0, original.stars);
+        seed.current_level_stars = original == null ? 0 : Math.max(0, original.current_level_stars);
+        seed.next_level_stars = original == null ? 100 : original.next_level_stars;
+
+        final LinearLayout fields = new LinearLayout(context);
+        fields.setPadding(AndroidUtilities.dp(20), 0, AndroidUtilities.dp(20), AndroidUtilities.dp(8));
+        fields.setOrientation(LinearLayout.VERTICAL);
+        final LimitPreviewView preview = new LimitPreviewView(context, R.drawable.filled_rating_crown, 0, 0, getResourceProvider());
+        preview.setStarRating(seed);
+        fields.addView(preview, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        final long[] defaults = { seed.level, seed.stars, seed.current_level_stars, seed.next_level_stars };
+        final int[] labels = { R.string.VisuGramRatingLevel, R.string.VisuGramRatingPoints,
+                R.string.VisuGramRatingCurrent, R.string.VisuGramRatingNext };
+        final EditTextBoldCursor[] inputs = new EditTextBoldCursor[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            final android.widget.TextView caption = new android.widget.TextView(context);
+            caption.setText(getString(labels[i]));
+            caption.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
+            fields.addView(caption, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            final EditTextBoldCursor input = inputs[i] = new EditTextBoldCursor(context);
+            input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            input.setSingleLine(true);
+            input.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+            input.setText(Long.toString(defaults[i]));
+            fields.addView(input, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36));
+        }
+        final AlertDialog dialog = new AlertDialog.Builder(context, getResourceProvider())
+                .setTitle(getString(R.string.StarRatingTitle))
+                .setView(fields)
+                .setPositiveButton(getString(R.string.Save), null)
+                .setNeutralButton(getString(R.string.Reset), null)
+                .setNegativeButton(getString(R.string.Cancel), null)
+                .create();
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                final int[] values = new int[inputs.length];
+                for (int i = 0; i < inputs.length; i++) {
+                    try {
+                        values[i] = Integer.parseInt(inputs[i].getText().toString().trim());
+                    } catch (NumberFormatException error) {
+                        inputs[i].setError(getString(R.string.VisuGramRatingInvalid));
+                        return;
+                    }
+                }
+                if (values[0] < 1 || values[0] > 999 || values[2] < 0 || values[1] < values[2]
+                        || values[3] != 0 && (values[3] <= values[2] || values[3] < values[1])) {
+                    inputs[values[0] < 1 || values[0] > 999 ? 0 : 3].setError(getString(R.string.VisuGramRatingInvalid));
+                    return;
+                }
+                final TL_stars.Tl_starsRating rating = new TL_stars.Tl_starsRating();
+                rating.level = values[0];
+                rating.stars = values[1];
+                rating.current_level_stars = values[2];
+                rating.next_level_stars = values[3];
+                if (rating.next_level_stars != 0) rating.flags |= 1;
+                LocalProfile.setRating(currentAccount, rating);
+                listView.adapter.update(true);
+                dialog.dismiss();
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+                LocalProfile.setRating(currentAccount, null);
+                listView.adapter.update(true);
+                dialog.dismiss();
+            });
+        });
+        showDialog(dialog);
     }
 
     @Override

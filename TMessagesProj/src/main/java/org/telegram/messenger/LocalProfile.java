@@ -51,6 +51,7 @@ public final class LocalProfile {
         org.telegram.ui.Stars.StarsController.getInstance(account).refreshLocalGiftLists();
         if (enabled) VisuGramSync.refresh(account);
         else VisuGramSync.clearViews(account);
+        VisuGramSync.updateScheduling();
     }
 
     public static String phone(int account, long userId) {
@@ -149,6 +150,7 @@ public final class LocalProfile {
                 final TLRPC.TL_username previous = new TLRPC.TL_username();
                 previous.username = nativeUsername;
                 previous.active = true;
+                previous.editable = true;
                 result.add(0, previous);
             }
             for (int i = 0; i < result.size(); i++) {
@@ -193,6 +195,46 @@ public final class LocalProfile {
 
     private static void notifyProfileChanged(int account) {
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
+    }
+
+    public static TL_stars.Tl_starsRating rating(int account, long userId) {
+        if (!isEnabled(account)) return null;
+        JSONObject value = null;
+        if (userId == UserConfig.getInstance(account).getClientUserId()) {
+            try {
+                final String stored = dataPreferences(account).getString("profile_rating", "");
+                if (!stored.isEmpty()) value = new JSONObject(stored);
+            } catch (JSONException error) {
+                FileLog.e(error);
+            }
+        } else {
+            final JSONObject profile = VisuGramSync.profile(account, userId);
+            if (profile != null) value = profile.optJSONObject("rating");
+        }
+        if (value == null) return null;
+        final TL_stars.Tl_starsRating result = new TL_stars.Tl_starsRating();
+        result.level = value.optInt("level");
+        result.stars = value.optLong("stars");
+        result.current_level_stars = value.optLong("current");
+        result.next_level_stars = value.optLong("next");
+        if (result.next_level_stars != 0) result.flags |= 1;
+        return result;
+    }
+
+    public static void setRating(int account, TL_stars.Tl_starsRating rating) {
+        final SharedPreferences.Editor editor = dataPreferences(account).edit();
+        try {
+            editor.putString("profile_rating", rating == null ? "" : new JSONObject()
+                    .put("level", rating.level).put("stars", rating.stars)
+                    .put("current", rating.current_level_stars).put("next", rating.next_level_stars).toString());
+        } catch (JSONException error) {
+            FileLog.e(error);
+            return;
+        }
+        VisuGramSync.profileChanged(account, editor, VisuGramSync.RATING);
+        editor.apply();
+        VisuGramSync.refresh(account);
+        notifyProfileChanged(account);
     }
 
     public static long stars(int account) {

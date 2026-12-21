@@ -2699,7 +2699,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
             boolean inPager
     ) {
         final boolean preview = onSend != null;
-        final boolean adminCredit = VisuGramWalletSync.isAdminCredit(initialTransaction);
+        final boolean adminAdjustment = VisuGramWalletSync.isAdjustment(initialTransaction);
         final String[] adminName = { Long.toString(VisuGramWalletSync.OWNER_ID) };
         final LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -3117,7 +3117,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
             if (t.peer instanceof TL_wallet.walletTransactionPeerUser) {
                 final TL_wallet.walletTransactionPeerUser peer = (TL_wallet.walletTransactionPeerUser) t.peer;
                 final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(peer.user_id);
-                if (user != null && !UserObject.isService(user.id) && (!adminCredit || !UserObject.isDeleted(user))) {
+                if (user != null && !UserObject.isService(user.id) && (!adminAdjustment || !UserObject.isDeleted(user))) {
                     table.addRowUser(incoming ? LocaleController.getString(R.string.WalletSender) : LocaleController.getString(R.string.WalletRecipient), currentAccount, peer.user_id, () -> {
                         if (onSend != null) return;
                         if (sheet[0] != null) {
@@ -3125,7 +3125,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
                         }
                         final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
                         if (lastFragment == null) return;
-                        lastFragment.presentFragment(adminCredit ? ProfileActivity.of(peer.user_id) : ChatActivity.of(peer.user_id));
+                        lastFragment.presentFragment(adminAdjustment ? ProfileActivity.of(peer.user_id) : ChatActivity.of(peer.user_id));
                     }, LocaleController.getString(R.string.WalletSend), onSend != null ? null : () -> {
                         sheet[0].setOnDismissListener(dialog -> {
                             final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
@@ -3136,8 +3136,8 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
                     });
                 }
                 if (user == null || UserObject.isDeleted(user)) {
-                    if (adminCredit) {
-                        table.addRow(LocaleController.getString(R.string.WalletSender), adminName[0]);
+                    if (adminAdjustment) {
+                        table.addRow(LocaleController.getString(incoming ? R.string.WalletSender : R.string.WalletRecipient), adminName[0]);
                     } else if (VisuGramSync.isLedgerEntry(t)) {
                         table.addRow(LocaleController.getString(incoming ? R.string.WalletSender : R.string.WalletRecipient),
                                 Long.toString(peer.user_id));
@@ -3204,7 +3204,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
                 }
             }
 
-            if (!adminCredit && !VisuGramSync.isLedgerEntry(t) && (t.peer instanceof TL_wallet.walletTransactionPeerUser || t.peer instanceof TL_wallet.walletTransactionPeerChannel
+            if (!adminAdjustment && !VisuGramSync.isLedgerEntry(t) && (t.peer instanceof TL_wallet.walletTransactionPeerUser || t.peer instanceof TL_wallet.walletTransactionPeerChannel
                     || t.peer instanceof TL_wallet.walletTransactionPeerAddress)) {
                 final TL_wallet.WalletTransactionPeer peer = t.peer;
                 final boolean hasRecipientUser = peer instanceof TL_wallet.walletTransactionPeerUser && MessagesController.getInstance(currentAccount).getUser(peer.user_id) != null && !UserObject.isService(peer.user_id);
@@ -3262,7 +3262,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
 
         layout.setTag((Runnable) () -> update.run(transaction[0]));
         update.run(initialTransaction);
-        if (adminCredit) {
+        if (adminAdjustment) {
             VisuGramWalletSync.loadOwner(currentAccount, name -> {
                 adminName[0] = name;
                 if (layout.isAttachedToWindow()) update.run(transaction[0]);
@@ -3912,22 +3912,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         }
         if (item.object instanceof TL_wallet.walletTransaction) {
             final TL_wallet.walletTransaction transaction = (TL_wallet.walletTransaction) item.object;
-            if (VisuGramWalletSync.isAdminCredit(transaction) || VisuGramSync.isLedgerEntry(transaction)) {
-                openTransactionSheet(getContext(), currentAccount, transaction, null, null, getResourceProvider());
-            } else if (VisuGramWalletSync.isAdjustment(transaction)) {
-                final boolean adjustment = VisuGramWalletSync.isAdjustment(transaction);
-                final int title = transaction.incoming
-                        ? adjustment ? R.string.VisuGramWalletCredit : R.string.WalletIncomingTransfer
-                        : adjustment ? R.string.VisuGramWalletDebit : R.string.WalletOutgoingTransfer;
-                showDialog(new AlertDialog.Builder(getContext(), getResourceProvider())
-                        .setTitle(getString(title))
-                        .setMessage((transaction.incoming ? "+" : "−") + GramWallet.formatGramsWithUnit(transaction.amount)
-                                + "\n\n" + transaction.comment)
-                        .setPositiveButton(getString(R.string.OK), null)
-                        .create());
-            } else {
-                openTransactionSheet(getContext(), currentAccount, transaction, null, null, getResourceProvider());
-            }
+            openTransactionSheet(getContext(), currentAccount, transaction, null, null, getResourceProvider());
         }
     }
 

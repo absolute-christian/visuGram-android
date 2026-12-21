@@ -417,32 +417,51 @@ public final class LocalGifts {
         return true;
     }
 
-    public static TLRPC.TL_emojiStatusCollectible profileStatus(int account, long dialogId) {
+    public static TL_stars.SavedStarGift wornProfileGift(int account, long dialogId) {
         if (!LocalProfile.isEnabled(account)) return null;
         final boolean self = dialogId == UserConfig.getInstance(account).getClientUserId();
-        final JSONObject profile = VisuGramSync.profile(account, dialogId);
-        final long id = self ? LocalProfile.dataPreferences(account).getLong("profile_gift", 0) : 0;
         final SharedPreferences prefs = LocalProfile.dataPreferences(account);
+        final long id = self ? prefs.getLong("profile_gift", 0) : 0;
         final boolean pending = self && (prefs.getInt("sync_profile_dirty", 0) & VisuGramSync.WORN_GIFT) != 0;
-        final String worn = !VisuGramSync.enabled(account) || pending ? "" : profile != null
-                ? profile.optString("worn", "") : self ? prefs.getString("sync_remote_worn", "") : "";
-        TL_stars.SavedStarGift gift = id == 0 || !worn.isEmpty() ? null : find(account, dialogId, id);
-        if (gift == null && !worn.isEmpty()) {
-            for (TL_stars.SavedStarGift item : get(account, dialogId)) {
-                if (worn.equals(VisuGramSync.giftKey(account, item.saved_id))) {
-                    gift = item;
-                    break;
-                }
-            }
+        if (!VisuGramSync.enabled(account) || pending) return id == 0 ? null : find(account, dialogId, id);
+        final JSONObject profile = VisuGramSync.profile(account, dialogId);
+        final String worn = self && prefs.contains("sync_remote_worn") ? prefs.getString("sync_remote_worn", "")
+                : profile == null || profile.isNull("worn") ? "" : profile.optString("worn", "");
+        if (worn.isEmpty()) return id == 0 ? null : find(account, dialogId, id);
+        final TL_stars.SavedStarGift statusGift = VisuGramSync.wornGift(account, dialogId, worn);
+        if (statusGift != null) return statusGift;
+        for (TL_stars.SavedStarGift item : get(account, dialogId)) {
+            if (worn.equals(VisuGramSync.giftKey(account, item.saved_id))) return item;
         }
+        return null;
+    }
+
+    public static TLRPC.TL_emojiStatusCollectible profileStatus(int account, long dialogId) {
+        final TL_stars.SavedStarGift gift = wornProfileGift(account, dialogId);
         if (gift == null || !(gift.gift instanceof TL_stars.TL_starGiftUnique)) return null;
+        final TL_stars.starGiftAttributeModel model = findAttribute(gift.gift.attributes, TL_stars.starGiftAttributeModel.class);
+        final TL_stars.starGiftAttributePattern pattern = findAttribute(gift.gift.attributes, TL_stars.starGiftAttributePattern.class);
+        if (model != null) cacheStatusDocument(account, model.document);
+        if (pattern != null) cacheStatusDocument(account, pattern.document);
         TLRPC.TL_emojiStatusCollectible status = MessagesController.emojiStatusCollectibleFromGift((TL_stars.TL_starGiftUnique) gift.gift);
         status.slug = gift.gift.slug;
         return status;
     }
 
+    private static void cacheStatusDocument(int account, TLRPC.Document document) {
+        if (document != null && org.telegram.ui.Components.AnimatedEmojiDrawable.findDocument(account, document.id) == null) {
+            org.telegram.ui.Components.AnimatedEmojiDrawable.getDocumentFetcher(account).putDocument(document);
+        }
+    }
+
     public static void setProfileGift(int account, long id) {
         final SharedPreferences.Editor editor = LocalProfile.dataPreferences(account).edit().putLong("profile_gift", id);
+        if (VisuGramSync.enabled(account)) {
+            final long self = UserConfig.getInstance(account).getClientUserId();
+            final TL_stars.SavedStarGift gift = id == 0 ? null : find(account, self, id);
+            if (id != 0 && gift == null) return;
+            editor.putString("sync_worn_choice", gift == null ? "" : VisuGramSync.giftKey(account, gift.saved_id));
+        }
         VisuGramSync.profileChanged(account, editor, VisuGramSync.WORN_GIFT);
         editor.apply();
         VisuGramSync.refresh(account);

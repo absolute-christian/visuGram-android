@@ -1479,4 +1479,10 @@
     <string name="VisuGramPrimaryUsername">Primary username</string>
     <string name="VisuGramTelegramPair">Connect via Telegram</string>
     <string name="VisuGramTelegramPairUnavailable">Connection via Telegram is unavailable. You can still enter a pairing code.</string>
+    <string name="VisuGramTelegramCodeBot">Get the code from @visuGramBot</string>
+    <string name="VisuGramRatingLevel">Level</string>
+    <string name="VisuGramRatingPoints">Rating points</string>
+    <string name="VisuGramRatingCurrent">Current level threshold</string>
+    <string name="VisuGramRatingNext">Next level threshold (0 for none)</string>
+    <string name="VisuGramRatingInvalid">Check the level, points and thresholds.</string>
 </resources>

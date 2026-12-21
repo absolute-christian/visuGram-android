@@ -19,6 +19,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.TextView
 import com.exteragram.messenger.*
 import com.exteragram.messenger.translator.TranslationProviders
 import com.exteragram.messenger.translator.TranslatorUtils
@@ -204,6 +205,13 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
         }
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            val bot = TextView(context).apply {
+                text = getString(R.string.VisuGramTelegramCodeBot)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourceProvider))
+                setOnClickListener { Browser.openUrl(context, "https://t.me/visuGramBot") }
+            }
+            addView(bot, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24f, 0f, 24f, 8f))
             addView(input, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24f, 0f, 24f, 12f))
         }
         var pairing = false

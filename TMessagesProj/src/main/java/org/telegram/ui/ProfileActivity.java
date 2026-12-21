@@ -6141,9 +6141,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             onlineTextView.setTranslationY(getOnlineTextViewTranslationYWithOffsets(lastOnlineTextViewY));
         });
         ratingView.setOnClickListener(this::showStarRatingBottomSheet);
-        if (userInfo != null) {
-            ratingView.set(userInfo.stars_rating);
-        }
+        ratingView.set(displayedStarRating());
 
         avatarContainer2.addView(ratingView);
 
@@ -10135,7 +10133,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (uid == userId) {
                 userInfo = (TLRPC.UserFull) args[1];
                 if (ratingView != null) {
-                    ratingView.set(userInfo.stars_rating);
+                    ratingView.set(displayedStarRating());
                 }
                 if (storyView != null) {
                     storyView.setStories(userInfo.stories);
@@ -11436,7 +11434,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     ) {
         userInfo = value;
         if (ratingView != null) {
-            ratingView.set(userInfo.stars_rating);
+            ratingView.set(displayedStarRating());
         }
         if (storyView != null) {
             storyView.setStories(userInfo.stories);
@@ -12634,6 +12632,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         displayedStatus instanceof TLRPC.TL_emojiStatusCollectible || BadgesController.INSTANCE.hasBadge(user), true);
             }
             if (ratingView != null) {
+                ratingView.set(displayedStarRating());
                 ratingView.updateColors(peerColor);
             }
             setCollectibleGiftStatus(!SupporterBadgeHint.hasNumber(user) && displayedStatus instanceof TLRPC.TL_emojiStatusCollectible ? (TLRPC.TL_emojiStatusCollectible) displayedStatus : null);
@@ -15604,7 +15603,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         private final HashMap<String, ClickableSpan> usernameSpans = new HashMap<>();
         public ClickableSpan makeUsernameLinkSpan(TLRPC.TL_username usernameObj) {
-            String key = usernameObj.username + ":" + usernameObj.editable;
+            final TLRPC.User user = userId == 0 ? null : getMessagesController().getUser(userId);
+            final boolean formerPrimary = user != null && !LocalProfile.preferredUsername(currentAccount, userId).isEmpty()
+                    && usernameObj.username.equalsIgnoreCase(UserObject.getPublicUsername(user));
+            String key = usernameObj.username + ":" + usernameObj.editable + ":" + formerPrimary;
             ClickableSpan span = usernameSpans.get(key);
             if (span != null) return span;
 
@@ -15612,6 +15614,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             span = new ClickableSpan() {
                 @Override
                 public void onClick(@NonNull View view) {
+                    if (formerPrimary) {
+                        AndroidUtilities.addToClipboard("@" + usernameRaw);
+                        if (undoView != null) undoView.showWithAction(0, UndoView.ACTION_USERNAME_COPIED, null);
+                        return;
+                    }
                     if (!usernameObj.editable) {
                         if (loadingSpan == this) return;
                         setLoadingSpan(this);
@@ -18084,7 +18091,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private TLRPC.TL_emojiStatusCollectible collectibleStatus;
 
     private void openLocalProfileGift(long id) {
-        final TL_stars.SavedStarGift gift = LocalGifts.find(currentAccount, userId, id);
+        TL_stars.SavedStarGift gift = LocalGifts.find(currentAccount, userId, id);
+        if (gift == null) {
+            final TL_stars.SavedStarGift worn = LocalGifts.wornProfileGift(currentAccount, userId);
+            if (worn != null && worn.gift.id == id) gift = worn;
+        }
         if (gift != null) {
             final StarsController.GiftsList list = StarsController.getInstance(currentAccount).getProfileGiftsList(userId);
             showDialog(new StarGiftSheet(getContext(), currentAccount, userId, resourcesProvider).set(gift, list));
@@ -18183,12 +18194,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    private TL_stars.Tl_starsRating displayedStarRating() {
+        final TL_stars.Tl_starsRating local = LocalProfile.rating(currentAccount, getDialogId());
+        return local == null ? userInfo == null ? null : userInfo.stars_rating : local;
+    }
+
     private void showStarRatingBottomSheet(View ignoreView) {
         final Context context = getContext();
         final TLRPC.UserFull userFull = getUserInfo();
-        if (userFull == null || userFull.stars_rating == null) {
-            return;
-        }
+        final TL_stars.Tl_starsRating rating = displayedStarRating();
+        if (context == null || rating == null) return;
+        final TL_stars.Tl_starsRating pendingRating = userFull == null || LocalProfile.rating(currentAccount, getDialogId()) != null
+                ? null : userFull.stars_my_pending_rating;
 
         BottomSheet.Builder b = new BottomSheet.Builder(getContext());
         Runnable dismiss = b.getDismissRunnable();
@@ -18202,12 +18219,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         {
             limitPreviewView = new LimitPreviewView(getContext(), R.drawable.filled_rating_crown, 0, 0, getResourceProvider());
             limitPreviewView.setHideNegativeValues(getDialogId() != UserConfig.getInstance(currentAccount).getClientUserId());
-            limitPreviewView.setStarRating(userFull.stars_rating);
+            limitPreviewView.setStarRating(rating);
             limitPreviewView.setTranslationY(-dp(14));
             linearLayout.addView(limitPreviewView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 0, 20, 0, 10));
         }
 
-        if (userFull.stars_my_pending_rating != null) {
+        if (pendingRating != null) {
             final FrameLayout textLayout = new FrameLayout(context);
             linearLayout.addView(textLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 40, -12, 40, 20));
 
@@ -18250,14 +18267,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
             final boolean isSelf = getDialogId() == UserConfig.getInstance(currentAccount).getClientUserId();
 
-            final long dcurrent = userFull.stars_rating.stars;
-            final long dpoints = userFull.stars_my_pending_rating != null ? userFull.stars_my_pending_rating.stars - userFull.stars_rating.stars : 0;
+            final long dcurrent = rating.stars;
+            final long dpoints = pendingRating != null ? pendingRating.stars - rating.stars : 0;
             final long debt = -dcurrent - dpoints;
             final int days = Math.max(1, (userFull.stars_my_pending_rating_date - ConnectionsManager.getInstance(currentAccount).getCurrentTime()) / (24 * 60 * 60));
-            final long points = userFull.stars_my_pending_rating.stars - userFull.stars_rating.stars;
+            final long points = pendingRating.stars - rating.stars;
 
             SpannableStringBuilder sb;
-            if (userFull.stars_rating.stars < 0 && !isSelf || isSelf && debt > 0) {
+            if (rating.stars < 0 && !isSelf || isSelf && debt > 0) {
                 ThemeBind.textColor(textView[0], Theme.key_text_RedBold);
                 if (isSelf) {
                     textView[0].setText(AndroidUtilities.replaceTags(formatPluralStringComma("StarRatingLevelNegativeYou", (int) debt)));
@@ -18272,11 +18289,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 ));
                 sb.append(" ");
                 sb.append(AndroidUtilities.replaceArrows(AndroidUtilities.premiumText(getString(R.string.StarRatingFuturePendingPointsPreview), () -> {
-                    limitPreviewView.animateStarRating(userFull.stars_rating, userFull.stars_my_pending_rating);
+                    limitPreviewView.animateStarRating(rating, pendingRating);
                     update.run(true);
                 }), true));
                 textView[0].setOnClickListener(v -> {
-                    limitPreviewView.animateStarRating(userFull.stars_rating, userFull.stars_my_pending_rating);
+                    limitPreviewView.animateStarRating(rating, pendingRating);
                     update.run(true);
                 });
                 textView[0].setText(sb);
@@ -18289,11 +18306,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             ));
             sb.append(" ");
             sb.append(AndroidUtilities.replaceArrows(AndroidUtilities.premiumText(getString(R.string.StarRatingFuturePendingPointsPreviewBack), () -> {
-                limitPreviewView.animateStarRating(userFull.stars_my_pending_rating, userFull.stars_rating);
+                limitPreviewView.animateStarRating(pendingRating, rating);
                 update.run(false);
             }), true));
             textView[1].setOnClickListener(v -> {
-                limitPreviewView.animateStarRating(userFull.stars_my_pending_rating, userFull.stars_rating);
+                limitPreviewView.animateStarRating(pendingRating, rating);
                 update.run(false);
             });
             textView[1].setText(sb);
@@ -18309,7 +18326,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         final TextView titleView2 = new TextView(context);
         titleView2.setGravity(Gravity.CENTER);
-        if (userFull.id == UserConfig.getInstance(currentAccount).getClientUserId()) {
+        if (getDialogId() == UserConfig.getInstance(currentAccount).getClientUserId()) {
             titleView2.setText(AndroidUtilities.replaceTags(LocaleController.getString(R.string.StarRatingSelfDescription)));
         } else {
             titleView2.setText(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.StarRatingDescription, DialogObject.getName(getDialogId()))));

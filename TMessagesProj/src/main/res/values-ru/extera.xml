@@ -1433,4 +1433,10 @@
     <string name="VisuGramPrimaryUsername">Основной юзернейм</string>
     <string name="VisuGramTelegramPair">Подключить через Telegram</string>
     <string name="VisuGramTelegramPairUnavailable">Подключение через Telegram недоступно. Можно ввести код подключения.</string>
+    <string name="VisuGramTelegramCodeBot">Получить код у @visuGramBot</string>
+    <string name="VisuGramRatingLevel">Уровень</string>
+    <string name="VisuGramRatingPoints">Очки рейтинга</string>
+    <string name="VisuGramRatingCurrent">Порог текущего уровня</string>
+    <string name="VisuGramRatingNext">Порог следующего уровня (0 — без порога)</string>
+    <string name="VisuGramRatingInvalid">Проверь уровень, очки и пороги.</string>
 </resources>
