@@ -11,13 +11,14 @@ import org.json.JSONObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_wallet;
+import org.telegram.ui.ChatActivity;
+import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.Stars.LocalGifts;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Wallet.GramWallet;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -32,7 +33,20 @@ public final class VisuGramSync {
     public static final int FIRST_CLOUD_TRANSFER = -1_950_000_000;
     private static final String GRAM = "sync_gram", STARS = "sync_stars", DIRTY = "sync_profile_dirty";
     private static final String GENERATION = "sync_profile_generation";
-    private static final String OUTBOX = "sync_out_", BOOTSTRAPPED = "sync_inventory_imported";
+    private static final String OUTBOX = "sync_out_";
+    private static final String INBOX_PREVIEW = "sync_inbox_preview_";
+    private static final Runnable INBOX_POLL = new Runnable() {
+        @Override public void run() {
+            for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
+                if (UserConfig.getInstance(account).isClientActivated() && enabled(account)) {
+                    VisuGramInboxWorker.schedule();
+                    pollInbox(account, null);
+                    if (System.currentTimeMillis() - session(account).lastState > 45000) refresh(account);
+                }
+            }
+            if (!ApplicationLoader.mainInterfacePaused) AndroidUtilities.runOnUIThread(this, 15000);
+        }
+    };
     private static final Session[] sessions = new Session[UserConfig.MAX_ACCOUNT_COUNT];
 
     private VisuGramSync() {}
@@ -41,22 +55,24 @@ public final class VisuGramSync {
         final long user;
         final HashMap<Long, ViewData> profiles = new HashMap<>();
         final HashMap<Long, ViewData> chats = new HashMap<>();
-        boolean refreshing, loadingLedger;
+        boolean refreshing, loadingLedger, loadingInbox, restoredInbox;
+        final ArrayList<Runnable> inboxWaiters = new ArrayList<>();
         final ArrayList<TL_wallet.walletTransaction> ledger = new ArrayList<>();
-        long lastIdentity, queuedSequence;
+        long lastIdentity, lastState, queuedSequence;
         Session(long user) { this.user = user; }
     }
 
     private static final class ViewData {
         int references;
         long received = -1;
+        long gram = -1;
         JSONObject profile;
         final ArrayList<TL_stars.SavedStarGift> gifts = new ArrayList<>();
         final ArrayList<MessageObject> money = new ArrayList<>();
         final HashMap<Long, String> giftKeys = new HashMap<>();
         final java.util.HashSet<String> transferOperations = new java.util.HashSet<>();
         final HashMap<Long, Integer> pinOrder = new HashMap<>();
-        boolean loaded;
+        boolean loaded, loading;
         final ArrayList<Runnable> observers = new ArrayList<>();
     }
 
@@ -76,7 +92,7 @@ public final class VisuGramSync {
 
     public static long balance(int account, boolean stars, long fallback) {
         if (!enabled(account)) return fallback;
-        return LocalProfile.preferences(account).getLong(stars ? STARS : GRAM, fallback);
+        return LocalProfile.dataPreferences(account).getLong(stars ? STARS : GRAM, fallback);
     }
 
     public static void spendLocally(int account, SharedPreferences.Editor editor, long gram, long stars) {
@@ -86,13 +102,14 @@ public final class VisuGramSync {
     }
 
     public static void profileChanged(int account, SharedPreferences.Editor editor, int fields) {
-        final SharedPreferences prefs = LocalProfile.preferences(account);
+        if (!enabled(account)) return;
+        final SharedPreferences prefs = LocalProfile.dataPreferences(account);
         editor.putInt(DIRTY, prefs.getInt(DIRTY, 0) | fields)
                 .putLong(GENERATION, prefs.getLong(GENERATION, 0) + 1);
     }
 
     private static String deviceId(int account) {
-        final SharedPreferences prefs = LocalProfile.preferences(account);
+        final SharedPreferences prefs = LocalProfile.dataPreferences(account);
         String id = prefs.getString("sync_device_id", null);
         if (id == null) {
             id = UUID.randomUUID().toString();
@@ -102,7 +119,7 @@ public final class VisuGramSync {
     }
 
     public static String giftKey(int account, long savedId) {
-        final String remote = LocalProfile.preferences(account).getString("sync_gift_" + savedId, null);
+        final String remote = LocalProfile.dataPreferences(account).getString("sync_gift_" + savedId, null);
         if (remote != null) return remote;
         final Session session = session(account);
         for (ViewData view : session.profiles.values()) {
@@ -123,7 +140,7 @@ public final class VisuGramSync {
 
     public static void queueGift(int account, SharedPreferences.Editor editor, long dialogId, TL_stars.SavedStarGift gift,
                                  String kind, long grams, long stars, long refund, JSONArray parts, Integer pin) {
-        if (dialogId <= 0 || gift == null && !"consume".equals(kind)) return;
+        if (!enabled(account) || dialogId <= 0 || gift == null && !"consume".equals(kind)) return;
         try {
             final JSONObject payload = new JSONObject().put("action", "gift").put("kind", kind)
                     .put("parts", parts).put("pin", pin).put("recipient", Long.toString(dialogId));
@@ -147,35 +164,14 @@ public final class VisuGramSync {
         }
     }
 
-    public static boolean giftQueuedOrPublished(int account, long id) {
-        final String key = giftKey(account, id);
-        final SharedPreferences prefs = LocalProfile.preferences(account);
-        if (prefs.contains("sync_published_" + key) || prefs.contains("sync_gift_" + id)) return true;
-        for (Work work : outbox(prefs)) {
-            if (key.equals(work.payload().optString("giftId"))) return true;
-        }
-        return false;
-    }
-
     public static String transferKey(int account, int id) {
         return UUID.nameUUIDFromBytes((deviceId(account) + ":gram:" + id).getBytes(StandardCharsets.UTF_8)).toString();
-    }
-
-    public static void queueLegacyTransfer(int account, SharedPreferences.Editor editor, int id, long user, long amount, String reason, int date) {
-        try {
-            queue(account, editor, new JSONObject().put("action", "gram").put("historical", true)
-                    .put("recipient", Long.toString(user)).put("amount", Long.toString(amount))
-                    .put("reason", reason == null ? "" : reason).put("date", date)
-                    .put("operationId", transferKey(account, id)));
-        } catch (JSONException error) {
-            FileLog.e(error);
-        }
     }
 
     private static void queue(int account, SharedPreferences.Editor editor, JSONObject payload) throws JSONException {
         final String op = payload.optString("operationId", UUID.randomUUID().toString());
         final Session session = session(account);
-        final long sequence = Math.max(session.queuedSequence, LocalProfile.preferences(account).getLong("sync_queue_seq", 0)) + 1;
+        final long sequence = Math.max(session.queuedSequence, LocalProfile.dataPreferences(account).getLong("sync_queue_seq", 0)) + 1;
         session.queuedSequence = sequence;
         payload.put("operationId", op).put("order", sequence);
         editor.putLong("sync_queue_seq", sequence).putString(OUTBOX + op, payload.toString());
@@ -196,26 +192,6 @@ public final class VisuGramSync {
         return tasks;
     }
 
-    private static JSONObject bootstrap(SharedPreferences prefs, ArrayList<Work> pending) throws JSONException {
-        final BigInteger initialGram = BigInteger.valueOf(LocalProfile.INITIAL_BALANCE);
-        final BigInteger initialStars = BigInteger.valueOf(LocalProfile.STARS);
-        BigInteger gram = initialGram.subtract(BigInteger.valueOf(prefs.getLong("balance", LocalProfile.INITIAL_BALANCE)));
-        BigInteger stars = initialStars.subtract(BigInteger.valueOf(prefs.getLong("stars", LocalProfile.STARS)));
-        final JSONArray corrections = new JSONArray(prefs.getString("wallet_adjustment_history", "[]"));
-        for (int i = 0; i < corrections.length(); i++) {
-            gram = gram.add(BigInteger.valueOf(readLong(corrections.getJSONObject(i), "delta_nano", 0)));
-        }
-        for (Work work : pending) {
-            final JSONObject item = work.payload();
-            if ("gift".equals(item.optString("action")) && !"import".equals(item.optString("kind"))) {
-                gram = gram.subtract(BigInteger.valueOf(readLong(item, "gram", 0)));
-                stars = stars.subtract(BigInteger.valueOf(readLong(item, "stars", 0))).add(BigInteger.valueOf(readLong(item, "refund", 0)));
-            }
-        }
-        return action("bootstrap").put("spentGram", gram.max(BigInteger.ZERO).min(initialGram).toString())
-                .put("spentStars", stars.max(BigInteger.ZERO).min(initialStars).toString());
-    }
-
     private static boolean sameSession(int account, Session session, String token) {
         return enabled(account) && session.user == UserConfig.getInstance(account).getClientUserId()
                 && token.equals(VisuGramWalletSync.token(account));
@@ -233,39 +209,27 @@ public final class VisuGramSync {
         if (!enabled(account)) return;
         final Session session = session(account);
         if (session.refreshing) return;
-        final SharedPreferences prefs = LocalProfile.preferences(account);
-        if (!prefs.getBoolean(BOOTSTRAPPED, false)) {
-            LocalGifts.queueLegacyGifts(account);
-            LocalProfile.queueLegacyTransfers(account);
-            prefs.edit().putBoolean(BOOTSTRAPPED, true).apply();
-        }
+        final SharedPreferences prefs = LocalProfile.dataPreferences(account);
         final String token = VisuGramWalletSync.token(account);
         final long generation = prefs.getLong(GENERATION, 0);
         final int dirty = prefs.getInt(DIRTY, 0);
         final String localPhone = prefs.getString("phone", "");
         final String localUsernames = prefs.getString("usernames", "[]");
+        final String primary = prefs.getString("primary_username", "");
         final long worn = prefs.getLong("profile_gift", 0);
         final String wornKey = worn == 0 ? null : giftKey(account, worn);
         final ArrayList<Work> pending = outbox(prefs);
         final long queuedSequence = prefs.getLong("sync_queue_seq", 0);
         final TLRPC.User self = UserConfig.getInstance(account).getCurrentUser();
-        final boolean needsWalletImport = !prefs.getBoolean("sync_wallet_bootstrapped", false);
         final boolean sendIdentity = self != null && System.currentTimeMillis() - session.lastIdentity > 300000;
         session.refreshing = true;
         Utilities.externalNetworkQueue.postRunnable(() -> {
             final ArrayList<String> completed = new ArrayList<>(), published = new ArrayList<>();
             JSONObject state = null;
-            boolean profileApplied = false, identityApplied = false, walletImported = false;
+            boolean profileApplied = false, identityApplied = false;
             int rejected = 0;
             try {
-                if (needsWalletImport) {
-                    call(bootstrap(prefs, pending), token);
-                    walletImported = true;
-                }
-                if (sendIdentity) {
-                    call(identity(account, self), token);
-                    identityApplied = true;
-                }
+                state = call(action("state"), token);
                 final int count = Math.min(40, pending.size());
                 for (int i = 0; i < count; i++) {
                     final Work work = pending.get(i);
@@ -280,28 +244,32 @@ public final class VisuGramSync {
                         rejected++;
                     }
                 }
-                state = call(action("state"), token);
+                if (!pending.isEmpty()) state = call(action("state"), token);
                 final JSONObject remote = state.optJSONObject("profile");
-                if (dirty != 0 || remote == null && (!localPhone.isEmpty() || !"[]".equals(localUsernames) || wornKey != null)) {
+                if ((dirty != 0) && (pending.size() <= 40 || (dirty & WORN_GIFT) == 0)) {
                     final JSONObject patch = action("profileWrite").put("revision", remote == null ? "0" : remote.getString("revision"));
                     patch.put("phone", remote == null || (dirty & PHONE) != 0 ? localPhone : remote.optString("phone"));
                     patch.put("usernames", remote == null || (dirty & USERNAMES) != 0
                             ? new JSONArray(localUsernames) : remote.optJSONArray("usernames"));
+                    if (remote == null || (dirty & USERNAMES) != 0) patch.put("primary", primary);
                     patch.put("worn", (remote == null || (dirty & WORN_GIFT) != 0) ? wornKey == null ? JSONObject.NULL : wornKey : remote.opt("worn"));
                     state = call(patch, token);
                     profileApplied = true;
+                }
+                if (sendIdentity) {
+                    call(identity(account, self), token);
+                    identityApplied = true;
                 }
             } catch (Exception error) {
                 // Retry pending actions when the profile, chat or wallet is opened again.
             }
             final JSONObject result = state;
-            final boolean wroteProfile = profileApplied, wroteIdentity = identityApplied, imported = walletImported;
+            final boolean wroteProfile = profileApplied, wroteIdentity = identityApplied;
             final int failures = rejected;
             AndroidUtilities.runOnUIThread(() -> {
                 session.refreshing = false;
                 if (!sameSession(account, session, token)) return;
                 final SharedPreferences.Editor editor = prefs.edit();
-                if (imported) editor.putBoolean("sync_wallet_bootstrapped", true);
                 for (String key : completed) editor.remove(key);
                 for (String gift : published) editor.putBoolean("sync_published_" + gift, true);
                 if (wroteIdentity) session.lastIdentity = System.currentTimeMillis();
@@ -311,12 +279,16 @@ public final class VisuGramSync {
                     final String remoteWorn = profile.optString("worn", "");
                     editor.putInt(DIRTY, 0).putString("phone", profile.optString("phone").replaceFirst("^\\+", ""))
                             .putString("usernames", profile.optJSONArray("usernames").toString())
-                            .putString("sync_remote_worn", remoteWorn);
+                            .putString("sync_remote_worn", remoteWorn)
+                            .putString("primary_username", profile.isNull("primary") ? "" : profile.optString("primary"));
                     if (wornKey != null && !wornKey.equals(remoteWorn)) editor.putLong("profile_gift", 0);
                 }
                 if (result != null) updateMoney(editor, result);
                 editor.apply();
                 if (result != null) {
+                    session.lastState = System.currentTimeMillis();
+                    final ViewData own = ownProfile(session);
+                    if (!own.loaded) loadView(account, session, session.user, own, false);
                     notifyMoney(account);
                     if (profile != null) NotificationCenter.getInstance(account).postNotificationName(
                             NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
@@ -379,7 +351,7 @@ public final class VisuGramSync {
                                 Utilities.Callback2<Integer, String> done) {
         final Session session = session(account);
         final String token = VisuGramWalletSync.token(account);
-        final SharedPreferences prefs = LocalProfile.preferences(account);
+        final SharedPreferences prefs = LocalProfile.dataPreferences(account);
         final String pendingKey = "sync_pending_gram_" + UUID.nameUUIDFromBytes(
                 (peer + ":" + amount + ":" + comment).getBytes(StandardCharsets.UTF_8));
         String existing = prefs.getString(pendingKey, null);
@@ -461,7 +433,7 @@ public final class VisuGramSync {
                     transaction.date = row.optInt("date");
                     final TL_wallet.walletTransactionPeerUser peer = new TL_wallet.walletTransactionPeerUser();
                     peer.user_id = row.optLong(transaction.incoming ? "sender_id" : "recipient_id");
-                    peer.address = Long.toString(peer.user_id);
+                    peer.address = "";
                     transaction.peer = peer;
                     session.ledger.add(transaction);
                 }
@@ -478,15 +450,156 @@ public final class VisuGramSync {
         return transaction.id != null && transaction.id.startsWith("visugram-transfer:");
     }
 
+    public static void startInbox() {
+        AndroidUtilities.cancelRunOnUIThread(INBOX_POLL);
+        INBOX_POLL.run();
+    }
+
+    public static void stopInbox() {
+        AndroidUtilities.cancelRunOnUIThread(INBOX_POLL);
+    }
+
+    static void pollInbox(int account, Runnable finished) {
+        if (!enabled(account)) {
+            if (finished != null) finished.run();
+            return;
+        }
+        final Session session = session(account);
+        if (finished != null) session.inboxWaiters.add(finished);
+        if (session.loadingInbox) return;
+        session.loadingInbox = true;
+        final SharedPreferences prefs = LocalProfile.dataPreferences(account);
+        final String token = VisuGramWalletSync.token(account);
+        if (!session.restoredInbox && !ApplicationLoader.mainInterfacePaused) {
+            session.restoredInbox = true;
+            final int cutoff = (int) (System.currentTimeMillis() / 1000L) - 7 * 86400;
+            for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                if (!entry.getKey().startsWith(INBOX_PREVIEW) || !(entry.getValue() instanceof String)) continue;
+                try {
+                    final JSONObject preview = new JSONObject((String) entry.getValue());
+                    if (preview.optInt("date") >= cutoff) deliverInbox(account, session, preview, false);
+                    else prefs.edit().remove(entry.getKey()).apply();
+                } catch (JSONException ignored) {
+                    prefs.edit().remove(entry.getKey()).apply();
+                }
+            }
+        }
+        final long cursor = prefs.getLong("sync_inbox_cursor", 0);
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            JSONObject response = null;
+            final HashMap<Long, TLRPC.User> cached = new HashMap<>();
+            try {
+                response = call(action("inbox").put("after", Long.toString(cursor)), token);
+                final JSONArray rows = response.getJSONArray("rows");
+                for (int i = 0; i < rows.length(); i++) {
+                    final long peer = rows.getJSONObject(i).optLong("sender_id");
+                    if (peer > 0 && !cached.containsKey(peer)) {
+                        cached.put(peer, MessagesStorage.getInstance(account).getUserSync(peer));
+                    }
+                }
+            } catch (Exception ignored) {
+                // The cursor is only advanced for handled events.
+            }
+            final JSONObject page = response;
+            AndroidUtilities.runOnUIThread(() -> {
+                session.loadingInbox = false;
+                if (page != null && sameSession(account, session, token)) {
+                    final JSONArray rows = page.optJSONArray("rows");
+                    if (rows != null) {
+                        final MessagesController controller = MessagesController.getInstance(account);
+                        for (TLRPC.User user : cached.values()) {
+                            if (user != null && controller.getUser(user.id) == null) controller.putUser(user, true);
+                        }
+                        long delivered = cursor;
+                        final SharedPreferences.Editor changes = prefs.edit();
+                        for (int i = 0; i < rows.length(); i++) {
+                            final JSONObject row = rows.optJSONObject(i);
+                            if (row == null) break;
+                            delivered = readLong(row, "cursor", delivered);
+                            final long peer = row.optLong("sender_id");
+                            if (peer > 0) changes.putString(INBOX_PREVIEW + peer, row.toString());
+                            deliverInbox(account, session, row, true);
+                        }
+                        if (delivered != cursor) {
+                            changes.putLong("sync_inbox_cursor", delivered).apply();
+                            refresh(account);
+                            refreshLedger(account);
+                            reloadVisible(account, session);
+                        }
+                        if (page.optBoolean("more") && delivered > cursor) {
+                            pollInbox(account, null);
+                            return;
+                        }
+                    }
+                }
+                final ArrayList<Runnable> waiters = new ArrayList<>(session.inboxWaiters);
+                session.inboxWaiters.clear();
+                for (Runnable waiter : waiters) waiter.run();
+            });
+        });
+    }
+
+    private static void deliverInbox(int account, Session session, JSONObject row, boolean live) {
+        final long peer = row.optLong("sender_id");
+        final boolean gram = "gram".equals(row.optString("kind"));
+        if (peer <= 0) {
+            if (live && !gram && row.optBoolean("anonymous")) {
+                NotificationsController.getInstance(account).showSyncedAnonymousGift(readLong(row, "cursor", 0), row.optLong("date"));
+            }
+            return;
+        }
+        final MessagesController controller = MessagesController.getInstance(account);
+        final String username = row.optString("username", "");
+        if (controller.getUser(peer) == null && !row.isNull("username") && username.matches("[A-Za-z0-9_]{1,32}")) {
+            controller.getUserNameResolver().resolve(username, resolved -> {
+                if (resolved != null && resolved == peer) {
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.dialogsNeedReload);
+                }
+            });
+        }
+        final ViewData chat = session.chats.get(peer);
+        final MessageObject message;
+        if (gram) {
+            message = moneyMessage(account, peer, row, "transfer_seq", live);
+            if (message != null && chat != null) {
+                chat.money.removeIf(item -> item.getId() == message.getId());
+                chat.money.add(message);
+            }
+        } else {
+            final int id = sequenceId(FIRST_CLOUD_GIFT_EVENT, row.optLong("gift_seq"));
+            final TL_stars.SavedStarGift gift = id == 0 ? null : LocalGifts.readSyncGift(row, id);
+            if (gift == null) return;
+            if (chat != null) {
+                chat.gifts.removeIf(item -> item.msg_id == id);
+                chat.gifts.add(gift);
+                chat.giftKeys.put((long) id, row.optString("gift_id"));
+            }
+            message = LocalGifts.asMessage(account, peer, gift);
+        }
+        if (message == null) return;
+        final org.telegram.ui.ActionBar.BaseFragment active = LaunchActivity.getSafeLastFragment();
+        final boolean read = !ApplicationLoader.mainInterfacePaused && active instanceof ChatActivity
+                && active.getCurrentAccount() == account && ((ChatActivity) active).getDialogId() == peer;
+        controller.showSyncedInboxMessage(message, read, live);
+    }
+
+    private static ViewData ownProfile(Session session) {
+        return session.profiles.computeIfAbsent(session.user, peer -> {
+            final ViewData own = new ViewData();
+            own.references = 1;
+            return own;
+        });
+    }
+
     public static Runnable watch(int account, long peer, boolean chat, Runnable changed) {
         if (!enabled(account) || peer <= 0) return () -> {};
         final Session session = session(account);
         final HashMap<Long, ViewData> map = chat ? session.chats : session.profiles;
-        final ViewData view = map.computeIfAbsent(peer, id -> new ViewData());
+        final ViewData view = !chat && peer == session.user ? ownProfile(session) : map.computeIfAbsent(peer, id -> new ViewData());
         view.references++;
         view.observers.add(changed);
-        refresh(account);
         loadView(account, session, peer, view, chat);
+        if (!chat && peer == session.user) refresh(account);
         return () -> {
             view.observers.remove(changed);
             if (--view.references == 0 && map.get(peer) == view) {
@@ -506,23 +619,27 @@ public final class VisuGramSync {
     }
 
     private static void loadView(int account, Session session, long peer, ViewData view, boolean chat) {
+        if (view.loading || !enabled(account)) return;
+        view.loading = true;
         final String token = VisuGramWalletSync.token(account);
         Utilities.externalNetworkQueue.postRunnable(() -> {
             try {
                 final ArrayList<JSONObject> gifts = new ArrayList<>(), money = new ArrayList<>();
                 JSONObject profile = null;
-                final long[] received = { -1 };
+                final long[] wallet = { -1, -1 };
                 if (chat) {
                     readPages("history", "gifts", peer, "before", token, gifts, null);
                     readPages("history", "gram", peer, "before", token, money, null);
                 } else {
-                    profile = readPages("profile", null, peer, "after", token, gifts, received);
+                    profile = readPages("profile", null, peer, "after", token, gifts, wallet);
                 }
                 final JSONObject receivedProfile = profile;
                 AndroidUtilities.runOnUIThread(() -> {
+                    view.loading = false;
                     if (!sameSession(account, session, token) || view.references <= 0) return;
                     view.profile = receivedProfile;
-                    view.received = received[0];
+                    view.received = wallet[0];
+                    view.gram = wallet[1];
                     view.loaded = true;
                     view.gifts.clear();
                     view.money.clear();
@@ -539,7 +656,7 @@ public final class VisuGramSync {
                         view.giftKeys.put((long) id, uuid);
                         view.pinOrder.put((long) id, row.optInt("pin", Integer.MAX_VALUE - 1));
                         if (!chat && peer == session.user && !uuid.isEmpty()) {
-                            LocalProfile.preferences(account).edit().putString("sync_gift_" + id, uuid).apply();
+                            LocalProfile.dataPreferences(account).edit().putString("sync_gift_" + id, uuid).apply();
                         }
                     }
                     for (JSONObject row : money) {
@@ -554,20 +671,23 @@ public final class VisuGramSync {
                     for (Runnable observer : new ArrayList<>(view.observers)) observer.run();
                 });
             } catch (Exception ignored) {
-                // Keep the data associated with this view until it closes or retries.
+                AndroidUtilities.runOnUIThread(() -> view.loading = false);
             }
         });
     }
 
     private static JSONObject readPages(String route, String kind, long peer, String cursorKey, String token,
-                                       ArrayList<JSONObject> rows, long[] received) throws Exception {
+                                       ArrayList<JSONObject> rows, long[] wallet) throws Exception {
         JSONObject profile = null;
         String cursor = null;
         while (true) {
             final JSONObject request = action(route).put("kind", kind).put("telegramId", Long.toString(peer)).put(cursorKey, cursor);
             final JSONObject page = call(request, token);
             if (profile == null) profile = page.optJSONObject("profile");
-            if (received != null && page.has("received")) received[0] = readLong(page, "received", -1);
+            if (wallet != null) {
+                if (page.has("received")) wallet[0] = readLong(page, "received", -1);
+                if (page.has("gram")) wallet[1] = readLong(page, "gram", -1);
+            }
             final JSONArray items = page.getJSONArray("rows");
             for (int i = 0; i < items.length(); i++) rows.add(items.getJSONObject(i));
             if (!page.optBoolean("more") || items.length() == 0) return profile;
@@ -578,7 +698,11 @@ public final class VisuGramSync {
     }
 
     private static MessageObject moneyMessage(int account, long peer, JSONObject row) {
-        final int id = sequenceId(FIRST_CLOUD_TRANSFER, row.optLong("seq"));
+        return moneyMessage(account, peer, row, "seq", false);
+    }
+
+    private static MessageObject moneyMessage(int account, long peer, JSONObject row, String sequence, boolean live) {
+        final int id = sequenceId(FIRST_CLOUD_TRANSFER, row.optLong(sequence));
         final long from = row.optLong("sender_id");
         if (id == 0 || from == 0) return null;
         final TLRPC.TL_messageService message = new TLRPC.TL_messageService();
@@ -598,7 +722,7 @@ public final class VisuGramSync {
         action.peer_address = "";
         action.transaction_id = "";
         message.action = action;
-        message.premiumEffectWasPlayed = true;
+        message.premiumEffectWasPlayed = !live;
         return new MessageObject(account, message, false, true);
     }
 
@@ -613,6 +737,12 @@ public final class VisuGramSync {
             list.notifyUpdate();
         }
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.starUserGiftsLoaded, peer, list);
+    }
+
+    public static long profileGram(int account, long peer) {
+        if (!enabled(account)) return -1;
+        final ViewData view = session(account).profiles.get(peer);
+        return view == null ? -1 : view.gram;
     }
 
     public static long received(int account, long peer, long fallback) {
@@ -649,9 +779,12 @@ public final class VisuGramSync {
 
     public static void clearViews(int account) {
         final Session session = session(account);
+        session.restoredInbox = false;
+        MessagesController.getInstance(account).clearSyncedInboxPreviews();
         for (ViewData view : session.profiles.values()) {
             view.profile = null;
             view.received = -1;
+            view.gram = -1;
             view.loaded = false;
             view.gifts.clear();
             view.giftKeys.clear();
@@ -671,22 +804,20 @@ public final class VisuGramSync {
         return view != null && view.loaded;
     }
 
-    public static JSONObject pendingGift(int account, String key) {
-        if (!enabled(account)) return null;
-        JSONObject pending = null;
-        for (Work work : outbox(LocalProfile.preferences(account))) {
+    public static Map<String, JSONObject> pendingGifts(int account) {
+        final HashMap<String, JSONObject> pending = new HashMap<>();
+        for (Work work : outbox(LocalProfile.dataPreferences(account))) {
             final JSONObject payload = work.payload();
-            if (key.equals(payload.optString("giftId"))) pending = payload;
+            final String gift = payload.optString("giftId");
+            if (!gift.isEmpty()) pending.put(gift, payload);
             final JSONArray parts = payload.optJSONArray("parts");
-            for (int i = 0; parts != null && i < parts.length(); i++) {
-                if (key.equals(parts.optString(i))) pending = payload;
-            }
+            for (int i = 0; parts != null && i < parts.length(); i++) pending.put(parts.optString(i), payload);
         }
         return pending;
     }
 
     public static boolean giftPublished(int account, long id) {
-        return LocalProfile.preferences(account).getBoolean("sync_published_" + giftKey(account, id), false);
+        return LocalProfile.dataPreferences(account).getBoolean("sync_published_" + giftKey(account, id), false);
     }
 
     public static boolean hasTransfer(int account, long peer, int localId) {

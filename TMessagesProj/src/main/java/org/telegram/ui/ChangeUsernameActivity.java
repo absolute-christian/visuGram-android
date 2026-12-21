@@ -308,8 +308,16 @@ public class ChangeUsernameActivity extends BaseFragment {
                         focusUsernameField(true);
                         return;
                     }
-                    new AlertDialog.Builder(getContext(), getResourceProvider())
-                        .setTitle(username.active ? LocaleController.getString(R.string.UsernameDeactivateLink) : LocaleController.getString(R.string.UsernameActivateLink))
+                    final AlertDialog.Builder options = new AlertDialog.Builder(getContext(), getResourceProvider());
+                    if (localEditor && username.active) {
+                        final boolean primary = username.username.equalsIgnoreCase(LocalProfile.preferredUsername(currentAccount, getUserId()));
+                        options.setNeutralButton(LocaleController.getString(primary ? R.string.VisuGramRestorePrimaryUsername
+                                : R.string.VisuGramMakePrimaryUsername), (dialog, which) -> {
+                            LocalProfile.setUsernames(currentAccount, usernames, primary ? "" : username.username);
+                            adapter.notifyDataSetChanged();
+                        });
+                    }
+                    options.setTitle(username.active ? LocaleController.getString(R.string.UsernameDeactivateLink) : LocaleController.getString(R.string.UsernameActivateLink))
                         .setMessage(username.active ? LocaleController.getString(R.string.UsernameDeactivateLinkProfileMessage) : LocaleController.getString(R.string.UsernameActivateLinkProfileMessage))
                         .setPositiveButton(username.active ? LocaleController.getString(R.string.Hide) : LocaleController.getString(R.string.Show), (di, e) -> {
                             boolean wasActive = username.active;

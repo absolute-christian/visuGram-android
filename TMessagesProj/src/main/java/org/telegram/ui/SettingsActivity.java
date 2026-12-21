@@ -601,9 +601,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         titleView.setText(Emoji.replaceEmoji(UserObject.getUserName(user), titleView.getPaint().getFontMetricsInt(), false));
         final StringBuilder sb = new StringBuilder();
         if (user != null && !ExteraConfig.getHidePhoneNumber()) {
-            sb.append(PhoneFormat.getInstance().format("+" + user.phone));
+            final String phone = LocalProfile.displayedPhone(currentAccount, user);
+            if (!phone.isEmpty()) sb.append(PhoneFormat.getInstance().format("+" + phone));
         }
-        final String username = UserObject.getPublicUsername(user);
+        final String username = LocalProfile.displayedUsername(currentAccount, user);
         if (username != null) {
             if (!TextUtils.isEmpty(sb)) {
                 sb.append(" • ");

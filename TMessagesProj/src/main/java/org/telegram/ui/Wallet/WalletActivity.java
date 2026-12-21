@@ -3199,7 +3199,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
                 }
             }
 
-            if (!adminCredit && (t.peer instanceof TL_wallet.walletTransactionPeerUser || t.peer instanceof TL_wallet.walletTransactionPeerChannel
+            if (!adminCredit && !VisuGramSync.isLedgerEntry(t) && (t.peer instanceof TL_wallet.walletTransactionPeerUser || t.peer instanceof TL_wallet.walletTransactionPeerChannel
                     || t.peer instanceof TL_wallet.walletTransactionPeerAddress)) {
                 final TL_wallet.WalletTransactionPeer peer = t.peer;
                 final boolean hasRecipientUser = peer instanceof TL_wallet.walletTransactionPeerUser && MessagesController.getInstance(currentAccount).getUser(peer.user_id) != null && !UserObject.isService(peer.user_id);
@@ -3907,9 +3907,9 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         }
         if (item.object instanceof TL_wallet.walletTransaction) {
             final TL_wallet.walletTransaction transaction = (TL_wallet.walletTransaction) item.object;
-            if (VisuGramWalletSync.isAdminCredit(transaction)) {
+            if (VisuGramWalletSync.isAdminCredit(transaction) || VisuGramSync.isLedgerEntry(transaction)) {
                 openTransactionSheet(getContext(), currentAccount, transaction, null, null, getResourceProvider());
-            } else if (VisuGramWalletSync.isAdjustment(transaction) || VisuGramSync.isLedgerEntry(transaction)) {
+            } else if (VisuGramWalletSync.isAdjustment(transaction)) {
                 final boolean adjustment = VisuGramWalletSync.isAdjustment(transaction);
                 final int title = transaction.incoming
                         ? adjustment ? R.string.VisuGramWalletCredit : R.string.WalletIncomingTransfer

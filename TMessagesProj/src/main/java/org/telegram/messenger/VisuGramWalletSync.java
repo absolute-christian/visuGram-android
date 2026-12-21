@@ -22,6 +22,7 @@ import javax.net.ssl.HttpsURLConnection;
 public final class VisuGramWalletSync {
     public static final long OWNER_ID = 5905289902L;
     private static final String TOKEN = "wallet_sync_token";
+    private static final String PAUSED = "wallet_sync_paused";
     private static final String CURSOR = "wallet_adjustment_cursor";
     private static final String HISTORY = "wallet_adjustment_history";
     private static final String ROW_PREFIX = "visugram-adjustment:";
@@ -36,6 +37,20 @@ public final class VisuGramWalletSync {
 
     public static boolean connected(int account) {
         return LocalProfile.preferences(account).contains(TOKEN);
+    }
+
+    public static boolean paused(int account) {
+        return LocalProfile.preferences(account).getBoolean(PAUSED, false);
+    }
+
+    public static void setPaused(int account, boolean paused) {
+        LocalProfile.preferences(account).edit().putBoolean(PAUSED, paused).apply();
+        if (paused) VisuGramSync.clearViews(account);
+        LocalProfile.setEnabled(account, LocalProfile.isEnabled(account));
+        if (!paused) {
+            VisuGramInboxWorker.schedule();
+            VisuGramSync.pollInbox(account, null);
+        }
     }
 
     public static boolean isAdjustment(TL_wallet.walletTransaction transaction) {
@@ -127,9 +142,12 @@ public final class VisuGramWalletSync {
                     done.run(false);
                     return;
                 }
-                LocalProfile.preferences(account).edit().putString(TOKEN, received).apply();
+                LocalProfile.preferences(account).edit().putString(TOKEN, received).remove(PAUSED).apply();
                 done.run(true);
-                VisuGramSync.refresh(account);
+                VisuGramSync.clearViews(account);
+                LocalProfile.setEnabled(account, true);
+                VisuGramInboxWorker.schedule();
+                VisuGramSync.pollInbox(account, null);
                 sync(account);
             });
         });
@@ -139,7 +157,7 @@ public final class VisuGramWalletSync {
         if (!available() || !LocalProfile.isEnabled(account) || syncing[account]) return;
         final long userId = UserConfig.getInstance(account).getClientUserId();
         final SharedPreferences prefs = LocalProfile.preferences(account);
-        final String token = prefs.getString(TOKEN, null);
+        final String token = token(account);
         if (token == null) return;
         final long cursor = prefs.getLong(CURSOR, 0);
         final long observedBalance = LocalProfile.balance(account);
@@ -162,7 +180,7 @@ public final class VisuGramWalletSync {
             AndroidUtilities.runOnUIThread(() -> {
                 syncing[account] = false;
                 if (!sameWallet(account, userId)) return;
-                if (!token.equals(prefs.getString(TOKEN, null))) {
+                if (!token.equals(token(account))) {
                     sync(account);
                     return;
                 }
@@ -182,7 +200,6 @@ public final class VisuGramWalletSync {
     private static boolean apply(int account, SharedPreferences prefs, long cursor, JSONArray rows) {
         if (rows == null || rows.length() == 0 || prefs.getLong(CURSOR, 0) != cursor) return false;
         try {
-            long balance = prefs.getLong("balance", LocalProfile.INITIAL_BALANCE);
             final JSONArray history = new JSONArray(prefs.getString(HISTORY, "[]"));
             for (int i = 0; i < rows.length(); i++) {
                 final JSONObject item = rows.getJSONObject(i);
@@ -190,11 +207,10 @@ public final class VisuGramWalletSync {
                 final long delta = Long.parseLong(item.getString("delta_nano"));
                 final String reason = item.getString("reason");
                 if (next <= cursor || delta == 0 || delta == Long.MIN_VALUE || reason.trim().isEmpty()) return false;
-                balance = Math.addExact(balance, delta);
                 cursor = next;
                 history.put(item);
             }
-            prefs.edit().putLong("balance", balance).putLong(CURSOR, cursor)
+            prefs.edit().putLong(CURSOR, cursor)
                     .putString(HISTORY, history.toString()).apply();
             NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.walletUpdate, GramWallet.getInstance(account));
             return true;
@@ -249,7 +265,7 @@ public final class VisuGramWalletSync {
     }
 
     static String token(int account) {
-        return LocalProfile.preferences(account).getString(TOKEN, null);
+        return paused(account) ? null : LocalProfile.preferences(account).getString(TOKEN, null);
     }
 
     private static JSONObject request(JSONObject body, String token) throws Exception {

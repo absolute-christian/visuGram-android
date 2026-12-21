@@ -54,7 +54,7 @@ public final class LocalGifts {
     }
 
     public static boolean hasGifts(int account, long dialogId) {
-        return LocalProfile.isEnabled(account) && (!LocalProfile.preferences(account).getString(giftsKey(dialogId), "").isEmpty()
+        return LocalProfile.isEnabled(account) && (!LocalProfile.dataPreferences(account).getString(giftsKey(dialogId), "").isEmpty()
                 || !VisuGramSync.gifts(account, dialogId, false).isEmpty());
     }
 
@@ -67,22 +67,24 @@ public final class LocalGifts {
     }
 
     private static ArrayList<TL_stars.SavedStarGift> local(int account, long dialogId, boolean history) {
-        return decode(LocalProfile.isEnabled(account) ? LocalProfile.preferences(account)
+        return decode(LocalProfile.isEnabled(account) ? LocalProfile.dataPreferences(account)
                 .getString(history ? historyKey(dialogId) : giftsKey(dialogId), "") : "");
     }
 
     private static ArrayList<TL_stars.SavedStarGift> combined(int account, long dialogId, boolean history) {
         final ArrayList<TL_stars.SavedStarGift> rows = local(account, dialogId, history);
         final ArrayList<TL_stars.SavedStarGift> remote = VisuGramSync.gifts(account, dialogId, history);
+        if (!VisuGramSync.enabled(account)) return rows;
+        final java.util.Map<String, JSONObject> pendingGifts = history ? java.util.Collections.emptyMap() : VisuGramSync.pendingGifts(account);
         if (!history && VisuGramSync.profileLoaded(account, dialogId)) {
             rows.removeIf(gift -> VisuGramSync.giftPublished(account, gift.saved_id)
-                    && VisuGramSync.pendingGift(account, VisuGramSync.giftKey(account, gift.saved_id)) == null);
+                    && !pendingGifts.containsKey(VisuGramSync.giftKey(account, gift.saved_id)));
         }
         final java.util.HashSet<String> keys = new java.util.HashSet<>();
         for (TL_stars.SavedStarGift gift : rows) keys.add(VisuGramSync.giftKey(account, gift.saved_id));
         for (TL_stars.SavedStarGift gift : remote) {
             final String key = VisuGramSync.giftKey(account, gift.saved_id);
-            final org.json.JSONObject pending = history ? null : VisuGramSync.pendingGift(account, key);
+            final org.json.JSONObject pending = pendingGifts.get(key);
             if (pending != null) {
                 final String kind = pending.optString("kind");
                 if ("remove".equals(kind) || ("move".equals(kind) && pending.optLong("recipient") != dialogId)
@@ -91,25 +93,6 @@ public final class LocalGifts {
             if (keys.add(key)) rows.add(gift);
         }
         return rows;
-    }
-
-    public static void queueLegacyGifts(int account) {
-        final SharedPreferences prefs = LocalProfile.preferences(account);
-        for (String key : prefs.getAll().keySet()) {
-            if (!key.startsWith("gifts_")) continue;
-            final long peer;
-            try {
-                peer = Long.parseLong(key.substring("gifts_".length()));
-            } catch (NumberFormatException ignored) {
-                continue;
-            }
-            for (TL_stars.SavedStarGift gift : local(account, peer, false)) {
-                if (gift.saved_id >= VisuGramSync.FIRST_CLOUD_GIFT || VisuGramSync.giftQueuedOrPublished(account, gift.saved_id)) continue;
-                final SharedPreferences.Editor editor = prefs.edit();
-                VisuGramSync.queueGift(account, editor, peer, gift, "import", 0, 0, 0);
-                editor.apply();
-            }
-        }
     }
 
     public static String syncWire(TL_stars.SavedStarGift gift) {
@@ -238,14 +221,20 @@ public final class LocalGifts {
                 } else {
                     gifts.set(i, gift);
                 }
-                SharedPreferences.Editor editor = LocalProfile.preferences(account).edit().putString(giftsKey(dialogId), encode(gifts));
+                SharedPreferences.Editor editor = LocalProfile.dataPreferences(account).edit().putString(giftsKey(dialogId), encode(gifts));
                 if (starsDelta != 0) {
                     long stars = LocalProfile.stars(account);
                     if (starsDelta < -stars) return;
                     editor.putLong("stars", stars + Math.min(starsDelta, Long.MAX_VALUE - stars));
                 }
+                if (remove && dialogId == UserConfig.getInstance(account).getClientUserId()) {
+                    final TLRPC.TL_emojiStatusCollectible status = profileStatus(account, dialogId);
+                    if (status != null && status.collectible_id == gift.gift.id) {
+                        editor.putLong("profile_gift", 0);
+                        VisuGramSync.profileChanged(account, editor, VisuGramSync.WORN_GIFT);
+                    }
+                }
                 VisuGramSync.spendLocally(account, editor, 0, -starsDelta);
-                importIfNeeded(account, editor, dialogId, gift);
                 VisuGramSync.queueGift(account, editor, dialogId, gift, remove ? "remove" : "update",
                         0, Math.max(0, -starsDelta), Math.max(0, starsDelta));
                 editor.apply();
@@ -259,21 +248,14 @@ public final class LocalGifts {
         }
     }
 
-    private static void importIfNeeded(int account, SharedPreferences.Editor editor, long dialogId, TL_stars.SavedStarGift gift) {
-        if (gift.saved_id < VisuGramSync.FIRST_CLOUD_GIFT && !VisuGramSync.giftQueuedOrPublished(account, gift.saved_id)) {
-            VisuGramSync.queueGift(account, editor, dialogId, gift, "import", 0, 0, 0);
-        }
-    }
-
     public static void reorderPinned(int account, long dialogId, ArrayList<TL_stars.SavedStarGift> pinned) {
         if (!LocalProfile.isEnabled(account)) return;
         ArrayList<TL_stars.SavedStarGift> inventory = local(account, dialogId, false);
         ArrayList<TL_stars.SavedStarGift> ordered = new ArrayList<>();
-        final SharedPreferences.Editor editor = LocalProfile.preferences(account).edit();
+        final SharedPreferences.Editor editor = LocalProfile.dataPreferences(account).edit();
         for (TL_stars.SavedStarGift gift : pinned) {
             if (isLocal(gift)) {
                 inventory.removeIf(value -> value.saved_id == gift.saved_id);
-                importIfNeeded(account, editor, dialogId, gift);
                 VisuGramSync.queueGift(account, editor, dialogId, gift, "update", 0, 0, 0, null, ordered.size());
                 ordered.add(gift);
             }
@@ -348,7 +330,7 @@ public final class LocalGifts {
                                              TLRPC.TL_textWithEntities text, boolean anonymous,
                                              StarGiftPreviewSheet.Attributes attrs, long starsCost, long walletCost) {
         if (!LocalProfile.isEnabled(account) || dialogId == 0 || walletCost < 0 || starsCost < 0) return null;
-        SharedPreferences prefs = LocalProfile.preferences(account);
+        SharedPreferences prefs = LocalProfile.dataPreferences(account);
         int nextId = prefs.getInt("next_gift", FIRST_ID);
         final long balance = LocalProfile.balance(account);
         final long stars = LocalProfile.stars(account);
@@ -439,12 +421,12 @@ public final class LocalGifts {
         if (!LocalProfile.isEnabled(account)) return null;
         final boolean self = dialogId == UserConfig.getInstance(account).getClientUserId();
         final JSONObject profile = VisuGramSync.profile(account, dialogId);
-        final long id = self ? LocalProfile.preferences(account).getLong("profile_gift", 0) : 0;
-        final SharedPreferences prefs = LocalProfile.preferences(account);
+        final long id = self ? LocalProfile.dataPreferences(account).getLong("profile_gift", 0) : 0;
+        final SharedPreferences prefs = LocalProfile.dataPreferences(account);
         final boolean pending = self && (prefs.getInt("sync_profile_dirty", 0) & VisuGramSync.WORN_GIFT) != 0;
-        final String worn = !VisuGramSync.enabled(account) || pending ? "" : self
-                ? prefs.getString("sync_remote_worn", "") : profile == null ? "" : profile.optString("worn");
-        TL_stars.SavedStarGift gift = id == 0 ? null : find(account, dialogId, id);
+        final String worn = !VisuGramSync.enabled(account) || pending ? "" : profile != null
+                ? profile.optString("worn", "") : self ? prefs.getString("sync_remote_worn", "") : "";
+        TL_stars.SavedStarGift gift = id == 0 || !worn.isEmpty() ? null : find(account, dialogId, id);
         if (gift == null && !worn.isEmpty()) {
             for (TL_stars.SavedStarGift item : get(account, dialogId)) {
                 if (worn.equals(VisuGramSync.giftKey(account, item.saved_id))) {
@@ -460,7 +442,7 @@ public final class LocalGifts {
     }
 
     public static void setProfileGift(int account, long id) {
-        final SharedPreferences.Editor editor = LocalProfile.preferences(account).edit().putLong("profile_gift", id);
+        final SharedPreferences.Editor editor = LocalProfile.dataPreferences(account).edit().putLong("profile_gift", id);
         VisuGramSync.profileChanged(account, editor, VisuGramSync.WORN_GIFT);
         editor.apply();
         VisuGramSync.refresh(account);
@@ -475,11 +457,10 @@ public final class LocalGifts {
                     || gift.saved_id < VisuGramSync.FIRST_CLOUD_GIFT)) return false;
         final TLRPC.Peer recipient = MessagesController.getInstance(account).getPeer(to);
         if (recipient == null) return false;
-        SharedPreferences prefs = LocalProfile.preferences(account);
+        SharedPreferences prefs = LocalProfile.dataPreferences(account);
         int nextId = prefs.getInt("next_gift", FIRST_ID);
         if (!isLocalId(nextId)) return false;
         final SharedPreferences.Editor editor = prefs.edit();
-        importIfNeeded(account, editor, from, gift);
         gift.gift.owner_id = recipient;
         gift.gift.resell_amount = null;
         gift.gift.resale_ton_only = false;
@@ -538,7 +519,7 @@ public final class LocalGifts {
             selected.add(match);
         }
         final TLRPC.Peer owner = MessagesController.getInstance(account).getPeer(dialogId);
-        final SharedPreferences prefs = LocalProfile.preferences(account);
+        final SharedPreferences prefs = LocalProfile.dataPreferences(account);
         final int nextId = prefs.getInt("next_gift", FIRST_ID);
         if (owner == null || !isLocalId(nextId)) {
             failed.run();
@@ -548,7 +529,6 @@ public final class LocalGifts {
         final ArrayList<TL_stars.SavedStarGift> remaining = local(account, dialogId, false);
         final org.json.JSONArray ingredients = new org.json.JSONArray();
         for (TL_stars.SavedStarGift part : selected) {
-            importIfNeeded(account, editor, dialogId, part);
             ingredients.put(VisuGramSync.giftKey(account, part.saved_id));
             remaining.removeIf(gift -> gift.saved_id == part.saved_id);
         }
@@ -618,10 +598,10 @@ public final class LocalGifts {
             message.action = action;
         }
         final MessageObject result = new MessageObject(account, message, false, false);
-        result.playedGiftAnimation = LocalProfile.preferences(account).getBoolean("gift_played_" + gift.msg_id, false);
+        result.playedGiftAnimation = LocalProfile.dataPreferences(account).getBoolean("gift_played_" + gift.msg_id, false);
         return result;
     }
     public static void markAnimationPlayed(int account, int id) {
-        LocalProfile.preferences(account).edit().putBoolean("gift_played_" + id, true).apply();
+        LocalProfile.dataPreferences(account).edit().putBoolean("gift_played_" + id, true).apply();
     }
 }

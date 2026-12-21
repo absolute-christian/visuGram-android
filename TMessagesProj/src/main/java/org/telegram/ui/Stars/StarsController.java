@@ -3854,6 +3854,18 @@ public class StarsController {
                 }
                 gifts.add(position++, gift);
             }
+            if (!localGifts.isEmpty() && sort_by_date) {
+                gifts.sort((first, second) -> {
+                    if (first.pinned_to_top != second.pinned_to_top) return first.pinned_to_top ? -1 : 1;
+                    if (first.pinned_to_top) return 0;
+                    final int byDate = Integer.compare(second.date, first.date);
+                    if (byDate != 0) return byDate;
+                    final boolean firstLocal = LocalGifts.isLocal(first);
+                    final boolean secondLocal = LocalGifts.isLocal(second);
+                    if (firstLocal != secondLocal) return firstLocal ? -1 : 1;
+                    return firstLocal ? Long.compare(second.saved_id, first.saved_id) : 0;
+                });
+            }
         }
 
         public void load() {
@@ -4137,6 +4149,10 @@ public class StarsController {
     }
 
     public TL_stars.SavedStarGift findUserStarGift(long collection_id) {
+        if (LocalGifts.isLocalId(collection_id)) {
+            final TL_stars.SavedStarGift owned = LocalGifts.find(currentAccount, UserConfig.getInstance(currentAccount).getClientUserId(), collection_id);
+            if (owned != null) return owned;
+        }
         for (int i = 0; i < giftLists.size(); ++i) {
             final GiftsList list = giftLists.valueAt(i);
             for (int j = 0; j < list.gifts.size(); ++j) {

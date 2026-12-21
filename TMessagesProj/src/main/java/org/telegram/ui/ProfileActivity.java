@@ -719,17 +719,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             return original;
         }
         final boolean self = userId == UserConfig.getInstance(currentAccount).getClientUserId();
+        final long synchronizedBalance = self ? -1 : VisuGramSync.profileGram(currentAccount, userId);
+        if (!self && shouldLoadSyncedProfile() && !VisuGramSync.profileLoaded(currentAccount, userId)) return null;
         final long received = LocalProfile.received(currentAccount, userId);
-        if (!self && received == 0) {
+        if (!self && synchronizedBalance < 0 && received == 0) {
             return original;
         }
         final TL_wallet.card card = new TL_wallet.card();
         card.address = original != null ? original.address : self ? GramWallet.getInstance(currentAccount).getAddress() : null;
-        card.balance = self ? LocalProfile.balance(currentAccount) : received;
+        card.balance = self ? LocalProfile.balance(currentAccount) : synchronizedBalance >= 0 ? synchronizedBalance : received;
         if (original != null) {
             card.stickers = original.stickers;
             card.bg_nft_item = original.bg_nft_item;
-            if (!self && original.balance > 0) {
+            if (!self && synchronizedBalance < 0 && original.balance > 0) {
                 card.balance += Math.min(original.balance, Long.MAX_VALUE - received);
             }
         }
@@ -2647,9 +2649,34 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private Runnable cancelSyncedProfile;
+    private View syncedProfileLoading;
+    private final Runnable endSyncedProfileLoading = () -> {
+        if (syncedProfileLoading != null) {
+            AndroidUtilities.removeFromParent(syncedProfileLoading);
+            syncedProfileLoading = null;
+        }
+    };
+
+    private boolean shouldLoadSyncedProfile() {
+        return currentEncryptedChat == null && userId > 0 && VisuGramSync.enabled(currentAccount);
+    }
+
+    private void startSyncedProfileLoad() {
+        if (!shouldLoadSyncedProfile() || VisuGramSync.profileLoaded(currentAccount, userId)) return;
+        final FrameLayout placeholder = new FrameLayout(getContext());
+        placeholder.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        placeholder.setClickable(true);
+        final RadialProgressView progress = new RadialProgressView(getContext());
+        placeholder.addView(progress, LayoutHelper.createFrame(36, 36, Gravity.CENTER));
+        ((FrameLayout) fragmentView).addView(placeholder, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        syncedProfileLoading = placeholder;
+        AndroidUtilities.runOnUIThread(endSyncedProfileLoading, 4800);
+    }
 
     @Override
     public void onFragmentDestroy() {
+        AndroidUtilities.cancelRunOnUIThread(endSyncedProfileLoading);
+        endSyncedProfileLoading.run();
         if (cancelSyncedProfile != null) {
             cancelSyncedProfile.run();
             cancelSyncedProfile = null;
@@ -6463,6 +6490,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         setupHeaderGlass();
 
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
+        startSyncedProfileLoad();
         return fragmentView;
     }
 
@@ -7488,7 +7516,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 emojiStatusGiftId = gift != null ? gift.id : null;
                 getMessagesController().updateEmojiStatus(currentChat == null ? 0 : -currentChat.id, emojiStatus, gift);
-                if (emojiStatusDrawable != null) {
+                if (LocalGifts.isLocal(gift)) {
+                    updateProfileData(false);
+                } else if (emojiStatusDrawable != null) {
                     if (documentId == null && currentChat == null) {
                         emojiStatusDrawable.set(getPremiumCrossfadeDrawable(), true);
                     } else if (documentId != null) {
@@ -8024,7 +8054,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             final TLRPC.TL_username usernameObj;
             if (userId != 0) {
                 final TLRPC.User user = getMessagesController().getUser(userId);
-                String displayedUsername = UserObject.getPublicUsername(user);
+                String displayedUsername = LocalProfile.displayedUsername(currentAccount, user);
                 ArrayList<TLRPC.TL_username> displayedUsernames = LocalProfile.profileUsernames(currentAccount, user);
                 if (displayedUsername == null) {
                     for (TLRPC.TL_username candidate : displayedUsernames) {
@@ -10277,6 +10307,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
         } else if (id == NotificationCenter.starUserGiftsLoaded) {
             final long dialogId = (long) args[0];
+            if (dialogId == getDialogId() && giftsView != null) giftsView.update();
             if (dialogId == getDialogId() && !isSettings()) {
                 if (sharedMediaRow < 0) {
                     updateRowsIds();
@@ -10469,13 +10500,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         loadVisuGramBadge();
-        if (cancelSyncedProfile == null && currentEncryptedChat == null && userId > 0 && VisuGramSync.enabled(currentAccount)) {
+        if (cancelSyncedProfile == null && shouldLoadSyncedProfile()) {
             cancelSyncedProfile = VisuGramSync.watch(currentAccount, userId, false, () -> {
                 if (isFinished) return;
                 updateRowsIds();
                 updateProfileData(false);
                 updateItemsUsername();
+                if (giftsView != null) giftsView.update();
                 if (listAdapter != null) listAdapter.notifyDataSetChanged();
+                AndroidUtilities.cancelRunOnUIThread(endSyncedProfileLoading);
+                endSyncedProfileLoading.run();
             });
         } else if (cancelSyncedProfile != null) {
             VisuGramSync.refreshView(currentAccount, userId, false);
@@ -12718,7 +12752,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 Drawable rightDrawable1 = null;
                 Drawable rightDrawable2 = null;
 
-                boolean hasStatus = !MessagesController.isSupportUser(user) && DialogObject.getEmojiStatusDocumentId(user.emoji_status) != 0;
+                boolean hasStatus = !MessagesController.isSupportUser(user) && DialogObject.getEmojiStatusDocumentId(displayedStatus) != 0;
                 boolean isPremium = getMessagesController().isPremiumUser(user);
 
                 ArrayList<Drawable> statusIcons = new ArrayList<>();
@@ -12739,7 +12773,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
 
                 if (hasStatus) {
-                    rightDrawable1 = getEmojiStatusDrawable(user.emoji_status, true, true);
+                    rightDrawable1 = getEmojiStatusDrawable(displayedStatus, true, true);
                     nameTextViewRightDrawableContentDescription = LocaleController.getString(R.string.AccDescrPremium);
 
                     if (!statusIcons.isEmpty()) {
@@ -12788,12 +12822,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (rightIconIsStatus || rightIconIsPremium) {
                     nameTextView.setRightDrawableOutside(true);
                 }
-                if (user.self && getMessagesController().isPremiumUser(user)) {
+                if (localStatus != null) {
+                    nameTextView.setRightDrawableOnClick(v -> openLocalProfileGift(localStatus.collectible_id));
+                } else if (user.self && getMessagesController().isPremiumUser(user)) {
                     nameTextView.setRightDrawableOnClick(v -> {
                         showStatusSelect();
                     });
                 }
-                if (!user.self && getMessagesController().isPremiumUser(user)) {
+                if (localStatus == null && !user.self && getMessagesController().isPremiumUser(user)) {
                     final SimpleTextView textView = nameTextView;
                     nameTextView.setRightDrawableOnClick(v -> {
                         if (user.emoji_status instanceof TLRPC.TL_emojiStatusCollectible) {
@@ -14876,12 +14912,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             if (user != null) {
                                 usernames.addAll(user.usernames);
                             }
-                            TLRPC.TL_username usernameObj = null;
-                            if (user != null && !TextUtils.isEmpty(user.username)) {
-                                usernameObj = DialogObject.findUsername(user.username, usernames);
-                                username = user.username;
-                            }
                             usernames = LocalProfile.profileUsernames(currentAccount, user);
+                            username = LocalProfile.displayedUsername(currentAccount, user);
+                            TLRPC.TL_username usernameObj = DialogObject.findUsername(username, usernames);
                             if (TextUtils.isEmpty(username) && usernames != null) {
                                 for (int i = 0; i < usernames.size(); ++i) {
                                     TLRPC.TL_username u = usernames.get(i);
@@ -14949,33 +14982,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
                         String text = "";
                         CharSequence value = LocaleController.getString(R.string.Username);
-                        String username = null;
+                        String username = LocalProfile.displayedUsername(currentAccount, user);
                         ArrayList<TLRPC.TL_username> profileUsernames = LocalProfile.profileUsernames(currentAccount, user);
-                        if (user != null && !profileUsernames.isEmpty()) {
-                            for (int i = 0; i < profileUsernames.size(); ++i) {
-                                TLRPC.TL_username u = profileUsernames.get(i);
-                                if (u != null && u.active && !TextUtils.isEmpty(u.username)) {
-                                    username = u.username;
-                                    break;
-                                }
-                            }
-                            if (username == null) {
-                                username = user.username;
-                            }
-                            if (username == null || TextUtils.isEmpty(username)) {
-                                text = LocaleController.getString(R.string.UsernameEmpty);
-                            } else {
-                                text = "@" + username;
-                            }
-                            value = alsoUsernamesString(username, profileUsernames, value);
-                        } else {
-                            username = UserObject.getPublicUsername(user);
-                            if (user != null && !TextUtils.isEmpty(username)) {
-                                text = "@" + username;
-                            } else {
-                                text = LocaleController.getString(R.string.UsernameEmpty);
-                            }
-                        }
+                        text = TextUtils.isEmpty(username) ? LocaleController.getString(R.string.UsernameEmpty) : "@" + username;
+                        value = alsoUsernamesString(username, profileUsernames, value);
                         detailCell.setTextAndValue(text, value, needsDivider);
                         detailCell.setContentDescriptionValueFirst(true);
                     }
@@ -18027,10 +18037,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (user == null) {
             return;
         }
-        final boolean hasUsername = UserObject.getPublicUsername(user) != null;
+        final boolean hasUsername = LocalProfile.displayedUsername(currentAccount, user) != null;
         setUsernameItem.setIcon(hasUsername ? R.drawable.menu_username_change : R.drawable.menu_username_set);
         setUsernameItem.setText(hasUsername ? getString(R.string.ProfileUsernameEdit) : getString(R.string.ProfileUsernameSet));
-        linkItem.setVisibility(UserObject.getPublicUsername(user) != null ? View.VISIBLE : View.GONE);
+        linkItem.setVisibility(hasUsername ? View.VISIBLE : View.GONE);
     }
 
     private void updateEditColorIcon() {
@@ -18073,6 +18083,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private Boolean collectibleHintVisible;
     private TLRPC.TL_emojiStatusCollectible collectibleStatus;
 
+    private void openLocalProfileGift(long id) {
+        final TL_stars.SavedStarGift gift = LocalGifts.find(currentAccount, userId, id);
+        if (gift != null) {
+            final StarsController.GiftsList list = StarsController.getInstance(currentAccount).getProfileGiftsList(userId);
+            showDialog(new StarGiftSheet(getContext(), currentAccount, userId, resourcesProvider).set(gift, list));
+        }
+    }
+
     public void setCollectibleGiftStatus(TLRPC.TL_emojiStatusCollectible status) {
         if (avatarContainer2 == null) return;
         if (collectibleStatus == status) return;
@@ -18101,11 +18119,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             final String slug = status.slug;
             collectibleHint.setOnClickListener(v -> {
                 if (LocalGifts.isLocalId(status.collectible_id)) {
-                    final TL_stars.SavedStarGift gift = LocalGifts.find(currentAccount, userId, status.collectible_id);
-                    if (gift != null) {
-                        final StarsController.GiftsList list = StarsController.getInstance(currentAccount).getProfileGiftsList(userId);
-                        showDialog(new StarGiftSheet(getContext(), currentAccount, userId, resourcesProvider).set(gift, list));
-                    }
+                    openLocalProfileGift(status.collectible_id);
                 } else {
                     Browser.openUrl(getContext(), "https://" + getMessagesController().linkPrefix + "/nft/" + slug);
                 }

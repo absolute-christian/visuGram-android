@@ -1471,4 +1471,9 @@
     <string name="VisuGramWalletPairInfo">Enter the one-time pairing code for your Telegram account.</string>
     <string name="VisuGramWalletPairError">The code could not be used. Check it and try again.</string>
     <string name="VisuGramSyncRejected">The operation was saved locally. The server rejected synchronization.</string>
+    <string name="VisuGramMakePrimaryUsername">Set as primary</string>
+    <string name="VisuGramRestorePrimaryUsername">Restore primary</string>
+    <string name="VisuGramSyncPaused">Off</string>
+    <string name="VisuGramSyncEnableInfo">Show your synchronized profile and gifts.</string>
+    <string name="VisuGramSyncDisableInfo">Show profile settings and gifts from this device.</string>
 </resources>

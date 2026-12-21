@@ -1129,10 +1129,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         final ItemOptions options = ItemOptions.makeOptions(container, resourcesProvider, btn)
             .addIf(getUniqueGift() != null && isMineWithActions(currentAccount, DialogObject.getPeerDialogId(getUniqueGift().owner_id)) && giftsList instanceof StarsController.GiftsList && savedStarGift != null && getInputStarGift() != null, (savedStarGift != null && savedStarGift.pinned_to_top) ? R.drawable.msg_unpin : R.drawable.msg_pin, getString((savedStarGift != null && savedStarGift.pinned_to_top) ? R.string.Gift2Unpin : R.string.Gift2Pin), () -> {
                 if (LocalGifts.isLocal(savedStarGift)) {
-                    savedStarGift.pinned_to_top = !savedStarGift.pinned_to_top;
-                    if (savedStarGift.pinned_to_top) savedStarGift.unsaved = false;
-                    LocalGifts.update(currentAccount, dialogId, savedStarGift, false);
-                    set(savedStarGift, giftsList);
+                    if (((StarsController.GiftsList) giftsList).togglePinned(savedStarGift, !savedStarGift.pinned_to_top, false)) {
+                        new ProfileGiftsContainer.UnpinSheet(getContext(), dialogId, savedStarGift, resourcesProvider, this::getBulletinFactory).show();
+                    } else {
+                        set(savedStarGift, giftsList);
+                    }
                     return;
                 }
                 if (savedStarGift.unsaved) {
@@ -6061,6 +6062,9 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     private boolean canDelete() {
+        if (LocalGifts.isLocal(savedStarGift)) {
+            return dialogId == UserConfig.getInstance(currentAccount).getClientUserId();
+        }
         if (walletCollectible != null || getInputStarGift() == null) return false;
         if (messageObject != null) {
             if (messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {
@@ -6080,7 +6084,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     private void deleteGift() {
         final TL_stars.InputSavedStarGift inputStarGift = getInputStarGift();
-        if (inputStarGift == null) return;
+        if (inputStarGift == null && !LocalGifts.isLocal(savedStarGift)) return;
         final long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
         final long giftDialogId;
         if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {

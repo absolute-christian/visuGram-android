@@ -31,6 +31,14 @@ public final class LocalProfile {
         return ApplicationLoader.applicationContext.getSharedPreferences("local_profile_" + userId, Context.MODE_PRIVATE);
     }
 
+    public static SharedPreferences dataPreferences(int account) {
+        if (VisuGramSync.enabled(account)) {
+            final long userId = UserConfig.getInstance(account).getClientUserId();
+            return ApplicationLoader.applicationContext.getSharedPreferences("synced_profile_" + userId, Context.MODE_PRIVATE);
+        }
+        return preferences(account);
+    }
+
     public static boolean isEnabled(int account) {
         return UserConfig.getInstance(account).getClientUserId() != 0 && preferences(account).getBoolean("enabled", false);
     }
@@ -48,21 +56,22 @@ public final class LocalProfile {
     public static String phone(int account, long userId) {
         if (!isEnabled(account)) return "";
         if (userId == UserConfig.getInstance(account).getClientUserId()) {
-            return preferences(account).getString("phone", "");
+            return dataPreferences(account).getString("phone", "");
         }
         final JSONObject profile = VisuGramSync.profile(account, userId);
         return profile == null ? "" : profile.optString("phone").replaceFirst("^\\+", "");
     }
 
     public static void setPhone(int account, String phone) {
-        final SharedPreferences.Editor editor = preferences(account).edit().putString("phone", phone);
+        final SharedPreferences.Editor editor = dataPreferences(account).edit().putString("phone", phone);
         VisuGramSync.profileChanged(account, editor, VisuGramSync.PHONE);
         editor.apply();
         VisuGramSync.refresh(account);
+        notifyProfileChanged(account);
     }
 
     public static ArrayList<TLRPC.TL_username> usernames(int account) {
-        return readUsernames(preferences(account).getString("usernames", "[]"));
+        return readUsernames(dataPreferences(account).getString("usernames", "[]"));
     }
 
     private static ArrayList<TLRPC.TL_username> readUsernames(String encoded) {
@@ -80,6 +89,33 @@ public final class LocalProfile {
             FileLog.e(error);
         }
         return result;
+    }
+
+    public static String displayedPhone(int account, TLRPC.User user) {
+        if (user == null) return "";
+        final String collectible = phone(account, user.id);
+        return !collectible.isEmpty() ? collectible : user.phone == null ? "" : user.phone;
+    }
+
+    public static String preferredUsername(int account, long userId) {
+        if (!isEnabled(account)) return "";
+        if (userId == UserConfig.getInstance(account).getClientUserId()) {
+            return dataPreferences(account).getString("primary_username", "");
+        }
+        final JSONObject profile = VisuGramSync.profile(account, userId);
+        return profile == null || profile.isNull("primary") ? "" : profile.optString("primary");
+    }
+
+    public static String displayedUsername(int account, TLRPC.User user) {
+        if (user == null) return null;
+        final String preferred = preferredUsername(account, user.id);
+        if (!preferred.isEmpty()) return preferred;
+        final String nativeUsername = UserObject.getPublicUsername(user);
+        if (nativeUsername != null) return nativeUsername;
+        for (TLRPC.TL_username candidate : profileUsernames(account, user)) {
+            if (candidate.active && candidate.username != null && !candidate.username.isEmpty()) return candidate.username;
+        }
+        return null;
     }
 
     public static ArrayList<TLRPC.TL_username> profileUsernames(int account, TLRPC.User user) {
@@ -102,10 +138,31 @@ public final class LocalProfile {
                 }
             }
         }
+        final String preferred = preferredUsername(account, user.id);
+        if (!preferred.isEmpty()) {
+            final String nativeUsername = UserObject.getPublicUsername(user);
+            if (nativeUsername != null && !nativeUsername.equalsIgnoreCase(preferred)
+                    && result.stream().noneMatch(entry -> nativeUsername.equalsIgnoreCase(entry.username))) {
+                final TLRPC.TL_username previous = new TLRPC.TL_username();
+                previous.username = nativeUsername;
+                previous.active = true;
+                result.add(0, previous);
+            }
+            for (int i = 0; i < result.size(); i++) {
+                if (preferred.equalsIgnoreCase(result.get(i).username)) {
+                    result.add(0, result.remove(i));
+                    break;
+                }
+            }
+        }
         return result;
     }
 
     public static void setUsernames(int account, ArrayList<TLRPC.TL_username> usernames) {
+        setUsernames(account, usernames, dataPreferences(account).getString("primary_username", ""));
+    }
+
+    public static void setUsernames(int account, ArrayList<TLRPC.TL_username> usernames, String preferred) {
         JSONArray array = new JSONArray();
         try {
             for (TLRPC.TL_username username : usernames) {
@@ -115,22 +172,29 @@ public final class LocalProfile {
             FileLog.e(error);
             return;
         }
-        final SharedPreferences.Editor editor = preferences(account).edit().putString("usernames", array.toString());
+        final boolean isPreferredActive = usernames.stream().anyMatch(entry -> entry.active && preferred.equalsIgnoreCase(entry.username));
+        final SharedPreferences.Editor editor = dataPreferences(account).edit().putString("usernames", array.toString())
+                .putString("primary_username", isPreferredActive ? preferred : "");
         VisuGramSync.profileChanged(account, editor, VisuGramSync.USERNAMES);
         editor.apply();
         VisuGramSync.refresh(account);
+        notifyProfileChanged(account);
+    }
+
+    private static void notifyProfileChanged(int account) {
+        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
     }
 
     public static long stars(int account) {
-        return VisuGramSync.balance(account, true, preferences(account).getLong("stars", STARS));
+        return VisuGramSync.balance(account, true, dataPreferences(account).getLong("stars", STARS));
     }
 
     public static long balance(int account) {
-        return VisuGramSync.balance(account, false, Math.max(0, preferences(account).getLong("balance", INITIAL_BALANCE)));
+        return VisuGramSync.balance(account, false, Math.max(0, dataPreferences(account).getLong("balance", INITIAL_BALANCE)));
     }
 
     public static long received(int account, long userId) {
-        return VisuGramSync.received(account, userId, preferences(account).getLong("received_" + userId, 0));
+        return VisuGramSync.received(account, userId, dataPreferences(account).getLong("received_" + userId, 0));
     }
 
     private static final int FIRST_TRANSFER_ID = -1_999_999_999;
@@ -145,7 +209,7 @@ public final class LocalProfile {
         if (!isEnabled(account) || userId <= 0 || userId == UserConfig.getInstance(account).getClientUserId() || amount <= 0) {
             return 0;
         }
-        SharedPreferences prefs = preferences(account);
+        SharedPreferences prefs = dataPreferences(account);
         long balance = balance(account);
         long received = received(account, userId);
         int id = prefs.getInt("next_wallet_transfer", FIRST_TRANSFER_ID);
@@ -162,7 +226,6 @@ public final class LocalProfile {
                     .putLong("received_" + userId, received + amount)
                     .putInt("next_wallet_transfer", id + 1)
                     .putString(historyKey, history.toString());
-            VisuGramSync.queueLegacyTransfer(account, editor, id, userId, amount, comment, date);
             editor.apply();
             return id;
         } catch (JSONException error) {
@@ -176,7 +239,7 @@ public final class LocalProfile {
         if (!isEnabled(account) || userId <= 0) return messages;
         messages.addAll(VisuGramSync.transfers(account, userId));
         try {
-            JSONArray history = new JSONArray(preferences(account).getString("wallet_transfers_" + userId, "[]"));
+            JSONArray history = new JSONArray(dataPreferences(account).getString("wallet_transfers_" + userId, "[]"));
             for (int i = 0; i < history.length(); i++) {
                 JSONObject record = history.getJSONObject(i);
                 final int id = record.getInt("id");
@@ -204,26 +267,6 @@ public final class LocalProfile {
             FileLog.e(error);
         }
         return messages;
-    }
-
-    public static void queueLegacyTransfers(int account) {
-        final SharedPreferences prefs = preferences(account);
-        for (String key : prefs.getAll().keySet()) {
-            if (!key.startsWith("wallet_transfers_")) continue;
-            try {
-                final long peer = Long.parseLong(key.substring("wallet_transfers_".length()));
-                final JSONArray rows = new JSONArray(prefs.getString(key, "[]"));
-                for (int i = 0; i < rows.length(); i++) {
-                    final JSONObject row = rows.getJSONObject(i);
-                    final SharedPreferences.Editor editor = prefs.edit();
-                    VisuGramSync.queueLegacyTransfer(account, editor, row.getInt("id"), peer,
-                            row.getLong("amount"), row.optString("comment"), row.getInt("date"));
-                    editor.apply();
-                }
-            } catch (RuntimeException | JSONException error) {
-                FileLog.e(error);
-            }
-        }
     }
 
     public static void showBlocked(int account) {

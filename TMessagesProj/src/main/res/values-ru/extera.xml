@@ -1425,4 +1425,9 @@
     <string name="VisuGramWalletPairInfo">Введи одноразовый код для своего аккаунта Telegram.</string>
     <string name="VisuGramWalletPairError">Не удалось использовать код. Проверь его и повтори попытку.</string>
     <string name="VisuGramSyncRejected">Операция сохранена локально. Сервер отклонил синхронизацию.</string>
+    <string name="VisuGramMakePrimaryUsername">Сделать основным</string>
+    <string name="VisuGramRestorePrimaryUsername">Вернуть основной</string>
+    <string name="VisuGramSyncPaused">Выключена</string>
+    <string name="VisuGramSyncEnableInfo">Показывать профиль и подарки из синхронизации.</string>
+    <string name="VisuGramSyncDisableInfo">Показывать настройки профиля и подарки с этого устройства.</string>
 </resources>

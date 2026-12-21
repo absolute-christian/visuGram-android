@@ -379,8 +379,8 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             }
         }
         usernameRow = items.size();
-        if (UserObject.getPublicUsername(user) != null) {
-            items.add(SettingsActivity.SettingCell.Factory.of(INFO_USERNAME, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.filled_chatlist_mention, "@" + UserObject.getPublicUsername(user), getString(R.string.Username)));
+        if (LocalProfile.displayedUsername(currentAccount, user) != null) {
+            items.add(SettingsActivity.SettingCell.Factory.of(INFO_USERNAME, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.filled_chatlist_mention, "@" + LocalProfile.displayedUsername(currentAccount, user), getString(R.string.Username)));
         } else {
             items.add(SettingsActivity.SettingCell.Factory.of(INFO_USERNAME, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.filled_chatlist_mention, getString(R.string.AddUsername), null));
         }
@@ -590,8 +590,8 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         if (item.id == INFO_PHONE && user != null && !TextUtils.isEmpty(user.phone)) {
             value = "+" + user.phone;
             copiedText = R.string.PhoneCopied;
-        } else if (item.id == INFO_USERNAME && !TextUtils.isEmpty(UserObject.getPublicUsername(user))) {
-            value = "@" + UserObject.getPublicUsername(user);
+        } else if (item.id == INFO_USERNAME && !TextUtils.isEmpty(LocalProfile.displayedUsername(currentAccount, user))) {
+            value = "@" + LocalProfile.displayedUsername(currentAccount, user);
             copiedText = R.string.UsernameCopied;
         } else {
             return false;

@@ -36,6 +36,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
@@ -281,20 +282,22 @@ public class DrawerHeaderView extends FrameLayout {
         premiumStatusDrawable.setCurrentAccount(currentAccount);
         exteraBadgeDrawable.setCurrentAccount(currentAccount);
 
-        var publicUsername = DialogObject.getPublicUsername(user);
+        var publicUsername = LocalProfile.displayedUsername(currentAccount, user);
+        var phone = LocalProfile.displayedPhone(currentAccount, user);
         if (publicUsername != null && !publicUsername.isEmpty()) {
             subtitleView.setText("@" + publicUsername);
-        } else if (user.phone != null && !user.phone.isEmpty()) {
+        } else if (!phone.isEmpty()) {
             if (ExteraConfig.getHidePhoneNumber()) {
                 subtitleView.setText(LocaleController.getString(R.string.MobileHidden));
             } else {
-                subtitleView.setText(PhoneFormat.getInstance().format("+" + user.phone));
+                subtitleView.setText(PhoneFormat.getInstance().format("+" + phone));
             }
         } else {
             subtitleView.setText(LocaleController.getString(R.string.NumberUnknown));
         }
 
-        var emojiStatusId = DialogObject.getEmojiStatusDocumentId(user.emoji_status);
+        var localStatus = org.telegram.ui.Stars.LocalGifts.profileStatus(currentAccount, user.id);
+        var emojiStatusId = DialogObject.getEmojiStatusDocumentId(localStatus == null ? user.emoji_status : localStatus);
         var isPremium = MessagesController.getInstance(currentAccount).isPremiumUser(user);
         var statusColor = Theme.getColor(COLOR_KEY_STATUS);
         if (emojiStatusId != 0) {

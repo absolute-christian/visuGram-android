@@ -139,7 +139,11 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
         items.add(uCheck(GeneralItem.LOCAL_PROFILE, getString(R.string.LocalProfileSetting), LocalProfile.isEnabled(currentAccount)))
         if (LocalProfile.isEnabled(currentAccount) && VisuGramWalletSync.available()) {
             items.add(uButton(GeneralItem.WALLET_SYNC, getString(R.string.VisuGramWalletSync),
-                value = if (VisuGramWalletSync.connected(currentAccount)) getString(R.string.VisuGramWalletLinked) else null))
+                value = when {
+                    VisuGramWalletSync.paused(currentAccount) -> getString(R.string.VisuGramSyncPaused)
+                    VisuGramWalletSync.connected(currentAccount) -> getString(R.string.VisuGramWalletLinked)
+                    else -> null
+                }))
         }
         items.add(uCheck(GeneralItem.RELATIVE_LAST_SEEN, getString(R.string.RelativeLastSeen), relativeLastSeen, LocaleController.formatDateOnline(fiveMinutesAgo.toLong(), null, BooleanArray(1)), linkAlias = "relativeLastSeen", multiline = false))
         items.add(uCheck(GeneralItem.HIDE_PHONE_NUMBER, getString(R.string.HidePhoneNumber), hidePhoneNumber, linkAlias = "hidePhoneNumber"))
@@ -157,6 +161,19 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
     private fun showWalletPairing() {
         val context = parentActivity ?: return
         if (!LocalProfile.isEnabled(currentAccount)) return
+        if (VisuGramWalletSync.connected(currentAccount)) {
+            val paused = VisuGramWalletSync.paused(currentAccount)
+            showDialog(AlertDialog.Builder(context, resourceProvider)
+                .setTitle(getString(R.string.VisuGramWalletSync))
+                .setMessage(getString(if (paused) R.string.VisuGramSyncEnableInfo else R.string.VisuGramSyncDisableInfo))
+                .setNegativeButton(getString(R.string.Cancel), null)
+                .setPositiveButton(getString(if (paused) R.string.Enable else R.string.Disable)) { _, _ ->
+                    VisuGramWalletSync.setPaused(currentAccount, !paused)
+                    listView.adapter.update(true)
+                }
+                .create())
+            return
+        }
         val input = EditTextBoldCursor(context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)

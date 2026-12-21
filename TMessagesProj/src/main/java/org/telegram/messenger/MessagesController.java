@@ -2611,6 +2611,15 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void updateEmojiStatus(long dialogId, TLRPC.EmojiStatus newStatus, TL_stars.StarGift gift) {
         final boolean myself = dialogId == 0 || dialogId == getUserConfig().getClientUserId();
+        if (myself && LocalProfile.isEnabled(currentAccount)) {
+            if (org.telegram.ui.Stars.LocalGifts.isLocal(gift)) {
+                org.telegram.ui.Stars.LocalGifts.setProfileGift(currentAccount, gift.id);
+                return;
+            }
+            if (org.telegram.ui.Stars.LocalGifts.profileStatus(currentAccount, getUserConfig().getClientUserId()) != null) {
+                org.telegram.ui.Stars.LocalGifts.setProfileGift(currentAccount, 0);
+            }
+        }
         TLRPC.EmojiStatus new_emoji_status = newStatus;
         if (new_emoji_status instanceof TLRPC.TL_inputEmojiStatusCollectible && gift instanceof TL_stars.TL_starGiftUnique) {
             new_emoji_status = emojiStatusCollectibleFromGift((TL_stars.TL_starGiftUnique) gift);
@@ -22202,7 +22211,70 @@ public class MessagesController extends BaseController implements NotificationCe
         return false;
     }
 
+    private record InboxPreview(int top, int date, ArrayList<MessageObject> messages) {}
+    private final LongSparseArray<InboxPreview> syncedInboxPreviews = new LongSparseArray<>();
+
+    public void clearSyncedInboxPreviews() {
+        for (int i = 0; i < syncedInboxPreviews.size(); i++) {
+            final long peer = syncedInboxPreviews.keyAt(i);
+            final TLRPC.Dialog dialog = getDialog(peer);
+            final InboxPreview preview = syncedInboxPreviews.valueAt(i);
+            final ArrayList<MessageObject> current = dialogMessage.get(peer);
+            if (dialog == null || current == null || current.isEmpty()) continue;
+            if (!LocalProfile.isLocalTransfer(current.get(0)) && !org.telegram.ui.Stars.LocalGifts.isLocal(current.get(0))) continue;
+            dialogMessagesByIds.remove(dialog.top_message);
+            if (preview.messages() == null) dialogMessage.remove(peer);
+            else {
+                dialogMessage.put(peer, preview.messages());
+                for (MessageObject message : preview.messages()) dialogMessagesByIds.put(message.getId(), message);
+            }
+            dialog.top_message = preview.top();
+            dialog.last_message_date = preview.date();
+            if (preview.top() == 0 && preview.date() == 0) {
+                dialogs_dict.remove(peer);
+                allDialogs.remove(dialog);
+            }
+        }
+        syncedInboxPreviews.clear();
+        sortDialogs(null);
+        getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
+    }
+
+    public void showSyncedInboxMessage(MessageObject message, boolean read, boolean live) {
+        final long peer = message.getDialogId();
+        final TLRPC.Dialog previous = getDialog(peer);
+        if (!live && previous != null && previous.last_message_date > message.messageOwner.date) return;
+        final ArrayList<MessageObject> oldMessages = dialogMessage.get(peer);
+        if (previous == null) {
+            syncedInboxPreviews.put(peer, new InboxPreview(0, 0, null));
+        } else if (syncedInboxPreviews.get(peer) == null || oldMessages != null && !oldMessages.isEmpty()
+                && !LocalProfile.isLocalTransfer(oldMessages.get(0)) && !org.telegram.ui.Stars.LocalGifts.isLocal(oldMessages.get(0))) {
+            syncedInboxPreviews.put(peer, new InboxPreview(previous.top_message, previous.last_message_date, oldMessages));
+        }
+        final ArrayList<MessageObject> messages = new ArrayList<>();
+        messages.add(message);
+        message.messageOwner.unread = live && !read;
+        final boolean updated = updateInterfaceWithMessages(peer, messages, ChatActivity.MODE_DEFAULT, live);
+        final TLRPC.Dialog dialog = getDialog(peer);
+        if (live && !read && dialog != null) {
+            if (dialog.unread_count == 0 && !isDialogMuted(peer, 0)) unreadUnmutedDialogs++;
+            dialog.unread_count++;
+            getNotificationsController().processNewMessages(messages, true, false, null);
+            final org.telegram.messenger.support.LongSparseIntArray counts = new org.telegram.messenger.support.LongSparseIntArray();
+            counts.put(peer, dialog.unread_count);
+            getNotificationsController().processDialogsUpdateRead(counts);
+        }
+        if (updated || live && !read) {
+            sortDialogs(null);
+            getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
+        }
+    }
+
     public boolean updateInterfaceWithMessages(long dialogId, ArrayList<MessageObject> messages, int mode) {
+        return updateInterfaceWithMessages(dialogId, messages, mode, true);
+    }
+
+    private boolean updateInterfaceWithMessages(long dialogId, ArrayList<MessageObject> messages, int mode, boolean dispatchNew) {
         if (messages == null || messages.isEmpty()) {
             return false;
         }
@@ -22254,7 +22326,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
             }
         }
-        getMediaDataController().loadReplyMessagesForMessages(messages, dialogId, mode, 0, null, 0, null);
+        if (dispatchNew) getMediaDataController().loadReplyMessagesForMessages(messages, dialogId, mode, 0, null, 0, null);
         if (mode == ChatActivity.MODE_QUICK_REPLIES) {
             QuickRepliesController.getInstance(currentAccount).checkLocalMessages(messages);
         }
@@ -22272,7 +22344,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 getNotificationCenter().postNotificationName(NotificationCenter.replaceMessagesObjects, dialogId, gramMessages);
             }
         }
-        getNotificationCenter().postNotificationName(NotificationCenter.didReceiveNewMessages, dialogId, messages, scheduled, mode);
+        if (dispatchNew) getNotificationCenter().postNotificationName(NotificationCenter.didReceiveNewMessages, dialogId, messages, scheduled, mode);
 
         if (lastMessage == null || scheduled) {
             return false;

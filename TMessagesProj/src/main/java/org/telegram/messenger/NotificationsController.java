@@ -389,6 +389,32 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     // Wallet requests are local notifications, never synthetic chat messages or stored FCM messages.
+    public void showSyncedAnonymousGift(long event, long date) {
+        notificationsQueue.postRunnable(() -> {
+            if (!getUserConfig().isClientActivated() || !isGlobalNotificationsEnabled(0, false, false)
+                    || !SharedConfig.showNotificationsForAllAccounts && currentAccount != UserConfig.selectedAccount) return;
+            try {
+                checkOtherNotificationsChannel();
+                final Intent intent = new Intent(ApplicationLoader.applicationContext, LaunchActivity.class);
+                intent.putExtra("currentAccount", currentAccount);
+                final PendingIntent open = PendingIntent.getActivity(ApplicationLoader.applicationContext, currentAccount,
+                        intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                final NotificationCompat.Builder builder = new NotificationCompat.Builder(
+                        ApplicationLoader.applicationContext, OTHER_NOTIFICATIONS_CHANNEL == null ? "Other" : OTHER_NOTIFICATIONS_CHANNEL)
+                        .setSmallIcon(IconManager.getNotificationIcon())
+                        .setContentTitle(LocaleController.getString(R.string.AppName))
+                        .setContentText(LocaleController.getString(R.string.Gift2ActionTitleAnonymous))
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        .setWhen(date * 1000L)
+                        .setAutoCancel(true)
+                        .setContentIntent(open);
+                notificationManager.notify("gift_" + currentAccount, Long.hashCode(event), builder.build());
+            } catch (Exception error) {
+                FileLog.e(error);
+            }
+        });
+    }
+
     public void showTonConnectNotification(String dapp, long time) {
         notificationsQueue.postRunnable(() -> {
             if (!getUserConfig().isClientActivated()

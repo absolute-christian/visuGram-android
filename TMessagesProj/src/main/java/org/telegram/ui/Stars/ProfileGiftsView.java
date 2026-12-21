@@ -270,7 +270,8 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
         final TLRPC.EmojiStatus emojiStatus;
         if (dialogId >= 0) {
             final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
-            emojiStatus = user == null ? null : user.emoji_status;
+            final TLRPC.EmojiStatus localStatus = LocalGifts.profileStatus(currentAccount, dialogId);
+            emojiStatus = localStatus != null ? localStatus : user == null ? null : user.emoji_status;
         } else {
             final TLRPC.User chat = MessagesController.getInstance(currentAccount).getUser(-dialogId);
             emojiStatus = chat == null ? null : chat.emoji_status;
@@ -507,6 +508,11 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
     }
 
     public void onGiftClick(Gift gift) {
+        if (LocalGifts.isLocalId(gift.id)) {
+            final TL_stars.SavedStarGift saved = LocalGifts.find(currentAccount, dialogId, gift.id);
+            if (saved != null) new StarGiftSheet(getContext(), currentAccount, dialogId, resourcesProvider).set(saved, list).show();
+            return;
+        }
         Browser.openUrl(getContext(), "https://t.me/nft/" + gift.slug);
     }
 }
