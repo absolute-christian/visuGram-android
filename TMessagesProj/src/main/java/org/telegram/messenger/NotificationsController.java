@@ -468,7 +468,7 @@ public class NotificationsController extends BaseController implements Notificat
 
     private String getGramTransferNotification(MessageObject messageObject, String name) {
         TLRPC.TL_messageActionGramTransfer action = (TLRPC.TL_messageActionGramTransfer) messageObject.messageOwner.action;
-        boolean unknown = UserObject.isService(messageObject.getDialogId());
+        boolean unknown = TextUtils.isEmpty(name) || UserObject.isService(messageObject.getDialogId());
         boolean comment = !action.comment_encrypted && !TextUtils.isEmpty(action.comment);
         int stringId = unknown
                 ? (comment ? R.string.NotificationGramTransferUnknownComment : R.string.NotificationGramTransferUnknown)

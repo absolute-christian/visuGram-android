@@ -144,8 +144,8 @@ public final class LocalProfile {
         final String preferred = preferredUsername(account, user.id);
         if (!preferred.isEmpty()) {
             final String nativeUsername = UserObject.getPublicUsername(user);
-            if (nativeUsername != null && !nativeUsername.equalsIgnoreCase(preferred)
-                    && result.stream().noneMatch(entry -> nativeUsername.equalsIgnoreCase(entry.username))) {
+            if (nativeUsername != null && !nativeUsername.equalsIgnoreCase(preferred)) {
+                result.removeIf(entry -> nativeUsername.equalsIgnoreCase(entry.username));
                 final TLRPC.TL_username previous = new TLRPC.TL_username();
                 previous.username = nativeUsername;
                 previous.active = true;
