@@ -203,13 +203,13 @@ public final class VisuGramSync {
         BigInteger stars = initialStars.subtract(BigInteger.valueOf(prefs.getLong("stars", LocalProfile.STARS)));
         final JSONArray corrections = new JSONArray(prefs.getString("wallet_adjustment_history", "[]"));
         for (int i = 0; i < corrections.length(); i++) {
-            gram = gram.add(BigInteger.valueOf(corrections.getJSONObject(i).optLong("delta_nano")));
+            gram = gram.add(BigInteger.valueOf(readLong(corrections.getJSONObject(i), "delta_nano", 0)));
         }
         for (Work work : pending) {
             final JSONObject item = work.payload();
             if ("gift".equals(item.optString("action")) && !"import".equals(item.optString("kind"))) {
-                gram = gram.subtract(BigInteger.valueOf(item.optLong("gram")));
-                stars = stars.subtract(BigInteger.valueOf(item.optLong("stars"))).add(BigInteger.valueOf(item.optLong("refund")));
+                gram = gram.subtract(BigInteger.valueOf(readLong(item, "gram", 0)));
+                stars = stars.subtract(BigInteger.valueOf(readLong(item, "stars", 0))).add(BigInteger.valueOf(readLong(item, "refund", 0)));
             }
         }
         return action("bootstrap").put("spentGram", gram.max(BigInteger.ZERO).min(initialGram).toString())
@@ -353,9 +353,17 @@ public final class VisuGramSync {
         return data;
     }
 
+    private static long readLong(JSONObject value, String key, long fallback) {
+        try {
+            return Long.parseLong(value.optString(key));
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
     private static void updateMoney(SharedPreferences.Editor editor, JSONObject state) {
         if (state.has("gram") && state.has("stars")) {
-            editor.putLong(GRAM, state.optLong("gram", 0)).putLong(STARS, state.optLong("stars", 0));
+            editor.putLong(GRAM, readLong(state, "gram", 0)).putLong(STARS, readLong(state, "stars", 0));
         }
     }
 
@@ -409,9 +417,10 @@ public final class VisuGramSync {
                 final ViewData chat = session.chats.get(peer);
                 if (chat != null) {
                     try {
-                        chat.money.add(moneyMessage(account, peer, new JSONObject().put("seq", result.getString("seq"))
+                        final MessageObject message = moneyMessage(account, peer, new JSONObject().put("seq", result.getString("seq"))
                                 .put("sender_id", session.user).put("amount_nano", amount)
-                                .put("reason", comment).put("date", org.telegram.tgnet.ConnectionsManager.getInstance(account).getCurrentTime())));
+                                .put("reason", comment).put("date", org.telegram.tgnet.ConnectionsManager.getInstance(account).getCurrentTime()));
+                        if (message != null) chat.money.add(message);
                     } catch (JSONException error) {
                         FileLog.e(error);
                     }
@@ -445,7 +454,7 @@ public final class VisuGramSync {
                     final TL_wallet.walletTransaction transaction = new TL_wallet.walletTransaction();
                     transaction.id = "visugram-transfer:" + row.optString("id");
                     transaction.incoming = row.optLong("recipient_id") == session.user;
-                    transaction.amount = row.optLong("amount_nano");
+                    transaction.amount = readLong(row, "amount_nano", 0);
                     transaction.comment = row.optString("reason");
                     transaction.date = row.optInt("date");
                     final TL_wallet.walletTransactionPeerUser peer = new TL_wallet.walletTransactionPeerUser();
@@ -556,7 +565,7 @@ public final class VisuGramSync {
             final JSONObject request = action(route).put("kind", kind).put("telegramId", Long.toString(peer)).put(cursorKey, cursor);
             final JSONObject page = call(request, token);
             if (profile == null) profile = page.optJSONObject("profile");
-            if (received != null && page.has("received")) received[0] = page.optLong("received", -1);
+            if (received != null && page.has("received")) received[0] = readLong(page, "received", -1);
             final JSONArray items = page.getJSONArray("rows");
             for (int i = 0; i < items.length(); i++) rows.add(items.getJSONObject(i));
             if (!page.optBoolean("more") || items.length() == 0) return profile;
@@ -582,7 +591,7 @@ public final class VisuGramSync {
         message.date = row.optInt("date");
         message.message = "";
         final TLRPC.TL_messageActionGramTransfer action = new TLRPC.TL_messageActionGramTransfer();
-        action.amount = row.optLong("amount_nano");
+        action.amount = readLong(row, "amount_nano", 0);
         action.comment = row.optString("reason");
         action.peer_address = "";
         action.transaction_id = "";
