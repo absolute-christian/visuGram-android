@@ -1477,4 +1477,6 @@
     <string name="VisuGramSyncEnableInfo">Show your synchronized profile and gifts.</string>
     <string name="VisuGramSyncDisableInfo">Show profile settings and gifts from this device.</string>
     <string name="VisuGramPrimaryUsername">Primary username</string>
+    <string name="VisuGramTelegramPair">Connect via Telegram</string>
+    <string name="VisuGramTelegramPairUnavailable">Connection via Telegram is unavailable. You can still enter a pairing code.</string>
 </resources>

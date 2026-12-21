@@ -32,6 +32,7 @@ import org.telegram.messenger.MessagesController
 import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
 import org.telegram.messenger.VisuGramWalletSync
+import org.telegram.messenger.browser.Browser
 import org.telegram.tgnet.ConnectionsManager
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.Theme
@@ -174,6 +175,26 @@ class GeneralPreferencesActivity : BasePreferencesActivity() {
                 .create())
             return
         }
+        showDialog(AlertDialog.Builder(context, resourceProvider)
+            .setTitle(getString(R.string.VisuGramWalletSync))
+            .setItems(arrayOf<CharSequence>(getString(R.string.VisuGramTelegramPair), getString(R.string.VisuGramWalletPairCode))) { _, choice ->
+                if (choice == 0) {
+                    VisuGramWalletSync.beginTelegramPairing(currentAccount) { link ->
+                        if (parentActivity == null) return@beginTelegramPairing
+                        if (link != null) {
+                            Browser.openUrl(context, link)
+                        } else {
+                            BulletinFactory.of(this).createErrorBulletin(getString(R.string.VisuGramTelegramPairUnavailable)).show()
+                        }
+                    }
+                } else showWalletCodePairing()
+            }
+            .setNegativeButton(getString(R.string.Cancel), null)
+            .create())
+    }
+
+    private fun showWalletCodePairing() {
+        val context = parentActivity ?: return
         val input = EditTextBoldCursor(context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)

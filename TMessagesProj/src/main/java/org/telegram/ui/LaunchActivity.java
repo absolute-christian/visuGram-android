@@ -124,6 +124,7 @@ import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.VisuGramSync;
+import org.telegram.messenger.VisuGramWalletSync;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.AutoDeleteMediaTask;
@@ -7487,6 +7488,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         MediaController.getInstance().setFeedbackView(feedbackView = actionBarLayout.getView(), true);
         ApplicationLoader.mainInterfacePaused = false;
         VisuGramSync.startInbox();
+        VisuGramWalletSync.resumeTelegramPairing(currentAccount);
         Choreographer60FpsContent.onApplicationStateChanged();
         MessagesController.getInstance(currentAccount).sortDialogs(null);
         showLanguageAlert(false);

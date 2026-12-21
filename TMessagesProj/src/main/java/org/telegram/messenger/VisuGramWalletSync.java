@@ -1,6 +1,7 @@
 package org.telegram.messenger;
 
 import android.content.SharedPreferences;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -15,6 +16,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -22,6 +24,9 @@ import javax.net.ssl.HttpsURLConnection;
 public final class VisuGramWalletSync {
     public static final long OWNER_ID = 5905289902L;
     private static final String TOKEN = "wallet_sync_token";
+    private static final String TELEGRAM_PROOF = "wallet_telegram_proof";
+    private static final String TELEGRAM_EXPIRES = "wallet_telegram_expires";
+    private static final boolean[] checkingTelegram = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
     private static final String PAUSED = "wallet_sync_paused";
     private static final String CURSOR = "wallet_adjustment_cursor";
     private static final String HISTORY = "wallet_adjustment_history";
@@ -142,13 +147,81 @@ public final class VisuGramWalletSync {
                     done.run(false);
                     return;
                 }
-                LocalProfile.preferences(account).edit().putString(TOKEN, received).remove(PAUSED).apply();
+                finishPairing(account, received);
                 done.run(true);
-                VisuGramSync.clearViews(account);
-                LocalProfile.setEnabled(account, true);
-                VisuGramInboxWorker.schedule();
-                VisuGramSync.pollInbox(account, null);
-                sync(account);
+            });
+        });
+    }
+
+    private static void finishPairing(int account, String token) {
+        LocalProfile.preferences(account).edit().putString(TOKEN, token).remove(PAUSED)
+                .remove(TELEGRAM_PROOF).remove(TELEGRAM_EXPIRES).apply();
+        VisuGramSync.clearViews(account);
+        LocalProfile.setEnabled(account, true);
+        VisuGramInboxWorker.schedule();
+        VisuGramSync.pollInbox(account, null);
+        sync(account);
+    }
+
+    public static void beginTelegramPairing(int account, Utilities.Callback<String> done) {
+        final long user = UserConfig.getInstance(account).getClientUserId();
+        if (!available() || user <= 0 || !LocalProfile.isEnabled(account) || connected(account)) {
+            done.run(null);
+            return;
+        }
+        final byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        final String proof = Base64.encodeToString(bytes, Base64.NO_PADDING | Base64.NO_WRAP | Base64.URL_SAFE);
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            String link = null;
+            try {
+                link = request("/api/telegram-pair", new JSONObject().put("action", "begin")
+                        .put("telegramId", Long.toString(user)).put("proof", proof), null).getString("url");
+            } catch (Exception ignored) {}
+            final String url = link;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!sameWallet(account, user) || connected(account) || url == null
+                        || !url.matches("https://t\\.me/[A-Za-z0-9_]{5,32}\\?start=p_[A-Za-z0-9_-]{32}")) {
+                    done.run(null);
+                    return;
+                }
+                LocalProfile.preferences(account).edit().putString(TELEGRAM_PROOF, proof)
+                        .putLong(TELEGRAM_EXPIRES, System.currentTimeMillis() + 300000).apply();
+                done.run(url);
+                resumeTelegramPairing(account);
+            });
+        });
+    }
+
+    public static void resumeTelegramPairing(int account) {
+        if (checkingTelegram[account] || ApplicationLoader.mainInterfacePaused
+                || !available() || !LocalProfile.isEnabled(account) || connected(account)) return;
+        final long user = UserConfig.getInstance(account).getClientUserId();
+        final SharedPreferences prefs = LocalProfile.preferences(account);
+        final String proof = prefs.getString(TELEGRAM_PROOF, null);
+        if (proof == null) return;
+        if (prefs.getLong(TELEGRAM_EXPIRES, 0) <= System.currentTimeMillis()) {
+            prefs.edit().remove(TELEGRAM_PROOF).remove(TELEGRAM_EXPIRES).apply();
+            return;
+        }
+        checkingTelegram[account] = true;
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            String status = "";
+            try {
+                status = request("/api/telegram-pair", new JSONObject().put("action", "claim").put("proof", proof), null)
+                        .getString("status");
+            } catch (Exception ignored) {}
+            final String response = status;
+            AndroidUtilities.runOnUIThread(() -> {
+                checkingTelegram[account] = false;
+                if (!sameWallet(account, user) || connected(account) || !proof.equals(prefs.getString(TELEGRAM_PROOF, null))) return;
+                if ("connected".equals(response)) {
+                    finishPairing(account, proof);
+                } else if ("expired".equals(response)) {
+                    prefs.edit().remove(TELEGRAM_PROOF).remove(TELEGRAM_EXPIRES).apply();
+                } else {
+                    AndroidUtilities.runOnUIThread(() -> resumeTelegramPairing(account), "pending".equals(response) ? 2500 : 5000);
+                }
             });
         });
     }
