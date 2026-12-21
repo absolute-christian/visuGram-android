@@ -49,6 +49,7 @@ public final class VisuGramSync {
 
     private static final class ViewData {
         int references;
+        long received = -1;
         JSONObject profile;
         final ArrayList<TL_stars.SavedStarGift> gifts = new ArrayList<>();
         final ArrayList<MessageObject> money = new ArrayList<>();
@@ -432,7 +433,7 @@ public final class VisuGramSync {
             final ArrayList<JSONObject> rows = new ArrayList<>();
             boolean ok = false;
             try {
-                readPages("history", "ledger", session.user, "before", token, rows);
+                readPages("history", "ledger", session.user, "before", token, rows, null);
                 ok = true;
             } catch (Exception ignored) {}
             final boolean fetched = ok;
@@ -499,16 +500,18 @@ public final class VisuGramSync {
             try {
                 final ArrayList<JSONObject> gifts = new ArrayList<>(), money = new ArrayList<>();
                 JSONObject profile = null;
+                final long[] received = { -1 };
                 if (chat) {
-                    readPages("history", "gifts", peer, "before", token, gifts);
-                    readPages("history", "gram", peer, "before", token, money);
+                    readPages("history", "gifts", peer, "before", token, gifts, null);
+                    readPages("history", "gram", peer, "before", token, money, null);
                 } else {
-                    profile = readPages("profile", null, peer, "after", token, gifts);
+                    profile = readPages("profile", null, peer, "after", token, gifts, received);
                 }
                 final JSONObject receivedProfile = profile;
                 AndroidUtilities.runOnUIThread(() -> {
                     if (!sameSession(account, session, token) || view.references <= 0) return;
                     view.profile = receivedProfile;
+                    view.received = received[0];
                     view.loaded = true;
                     view.gifts.clear();
                     view.money.clear();
@@ -546,13 +549,14 @@ public final class VisuGramSync {
     }
 
     private static JSONObject readPages(String route, String kind, long peer, String cursorKey, String token,
-                                       ArrayList<JSONObject> rows) throws Exception {
+                                       ArrayList<JSONObject> rows, long[] received) throws Exception {
         JSONObject profile = null;
         String cursor = null;
         while (true) {
             final JSONObject request = action(route).put("kind", kind).put("telegramId", Long.toString(peer)).put(cursorKey, cursor);
             final JSONObject page = call(request, token);
             if (profile == null) profile = page.optJSONObject("profile");
+            if (received != null && page.has("received")) received[0] = page.optLong("received", -1);
             final JSONArray items = page.getJSONArray("rows");
             for (int i = 0; i < items.length(); i++) rows.add(items.getJSONObject(i));
             if (!page.optBoolean("more") || items.length() == 0) return profile;
@@ -600,6 +604,12 @@ public final class VisuGramSync {
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.starUserGiftsLoaded, peer, list);
     }
 
+    public static long received(int account, long peer, long fallback) {
+        if (!enabled(account)) return fallback;
+        final ViewData view = session(account).profiles.get(peer);
+        return view == null || view.received < 0 ? fallback : view.received;
+    }
+
     public static JSONObject profile(int account, long peer) {
         if (!enabled(account)) return null;
         final ViewData state = session(account).profiles.get(peer);
@@ -630,6 +640,7 @@ public final class VisuGramSync {
         final Session session = session(account);
         for (ViewData view : session.profiles.values()) {
             view.profile = null;
+            view.received = -1;
             view.loaded = false;
             view.gifts.clear();
             view.giftKeys.clear();

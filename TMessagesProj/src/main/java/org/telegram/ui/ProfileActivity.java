@@ -10473,6 +10473,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (isFinished) return;
                 updateRowsIds();
                 updateProfileData(false);
+                updateItemsUsername();
                 if (listAdapter != null) listAdapter.notifyDataSetChanged();
             });
         } else if (cancelSyncedProfile != null) {

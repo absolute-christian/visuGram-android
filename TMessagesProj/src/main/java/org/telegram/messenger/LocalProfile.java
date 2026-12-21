@@ -130,7 +130,7 @@ public final class LocalProfile {
     }
 
     public static long received(int account, long userId) {
-        return preferences(account).getLong("received_" + userId, 0);
+        return VisuGramSync.received(account, userId, preferences(account).getLong("received_" + userId, 0));
     }
 
     private static final int FIRST_TRANSFER_ID = -1_999_999_999;

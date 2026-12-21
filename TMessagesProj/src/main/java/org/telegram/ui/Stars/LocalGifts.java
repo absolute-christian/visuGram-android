@@ -440,7 +440,10 @@ public final class LocalGifts {
         final boolean self = dialogId == UserConfig.getInstance(account).getClientUserId();
         final JSONObject profile = VisuGramSync.profile(account, dialogId);
         final long id = self ? LocalProfile.preferences(account).getLong("profile_gift", 0) : 0;
-        final String worn = profile == null ? "" : profile.optString("worn");
+        final SharedPreferences prefs = LocalProfile.preferences(account);
+        final boolean pending = self && (prefs.getInt("sync_profile_dirty", 0) & VisuGramSync.WORN_GIFT) != 0;
+        final String worn = !VisuGramSync.enabled(account) || pending ? "" : self
+                ? prefs.getString("sync_remote_worn", "") : profile == null ? "" : profile.optString("worn");
         TL_stars.SavedStarGift gift = id == 0 ? null : find(account, dialogId, id);
         if (gift == null && !worn.isEmpty()) {
             for (TL_stars.SavedStarGift item : get(account, dialogId)) {
