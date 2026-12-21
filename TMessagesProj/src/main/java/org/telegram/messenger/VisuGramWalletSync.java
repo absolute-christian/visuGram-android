@@ -60,6 +60,7 @@ public final class VisuGramWalletSync {
                 }
                 LocalProfile.preferences(account).edit().putString(TOKEN, received).apply();
                 done.run(true);
+                VisuGramSync.refresh(account);
                 sync(account);
             });
         });
@@ -73,6 +74,7 @@ public final class VisuGramWalletSync {
         if (token == null) return;
         final long cursor = prefs.getLong(CURSOR, 0);
         final long observedBalance = LocalProfile.balance(account);
+        VisuGramSync.refresh(account);
         syncing[account] = true;
         Utilities.externalNetworkQueue.postRunnable(() -> {
             JSONObject response = null;
@@ -160,11 +162,26 @@ public final class VisuGramWalletSync {
         return transactions;
     }
 
-    private static final class MissingSession extends Exception {
+    static final class MissingSession extends Exception {
+    }
+
+    static final class RequestFailed extends Exception {
+        final int status;
+        RequestFailed(int status) {
+            this.status = status;
+        }
+    }
+
+    static String token(int account) {
+        return LocalProfile.preferences(account).getString(TOKEN, null);
     }
 
     private static JSONObject request(JSONObject body, String token) throws Exception {
-        final URL url = new URL(BuildConfig.VISUGRAM_PANEL_ORIGIN + "/api/wallet");
+        return request("/api/wallet", body, token);
+    }
+
+    static JSONObject request(String path, JSONObject body, String token) throws Exception {
+        final URL url = new URL(BuildConfig.VISUGRAM_PANEL_ORIGIN + path);
         if (!"https".equals(url.getProtocol())) throw new IllegalStateException("HTTPS required");
         final HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
         connection.setRequestMethod("POST");
@@ -181,13 +198,13 @@ public final class VisuGramWalletSync {
             }
             final int status = connection.getResponseCode();
             if (status == 401) throw new MissingSession();
-            if (status != 200) throw new IllegalStateException("Wallet request failed");
+            if (status != 200) throw new RequestFailed(status);
             try (InputStream input = connection.getInputStream();
                  ByteArrayOutputStream result = new ByteArrayOutputStream()) {
                 final byte[] buffer = new byte[2048];
                 int count;
                 while ((count = input.read(buffer)) != -1) {
-                    if (result.size() + count > 65536) throw new IllegalStateException("Wallet response too large");
+                    if (result.size() + count > 1600000) throw new IllegalStateException("Wallet response too large");
                     result.write(buffer, 0, count);
                 }
                 return new JSONObject(new String(result.toByteArray(), StandardCharsets.UTF_8));

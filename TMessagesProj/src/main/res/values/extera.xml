@@ -1465,9 +1465,10 @@
     <string name="VisuGramProfileBadgeDescription">visuGram badge</string>
     <string name="VisuGramWalletCredit">Balance top-up</string>
     <string name="VisuGramWalletDebit">Balance deduction</string>
-    <string name="VisuGramWalletSync">Wallet synchronization</string>
+    <string name="VisuGramWalletSync">Synchronization</string>
     <string name="VisuGramWalletLinked">Connected</string>
     <string name="VisuGramWalletPairCode">Pairing code</string>
     <string name="VisuGramWalletPairInfo">Enter the one-time pairing code for your Telegram account.</string>
     <string name="VisuGramWalletPairError">The code could not be used. Check it and try again.</string>
+    <string name="VisuGramSyncRejected">The operation was saved locally. The server rejected synchronization.</string>
 </resources>

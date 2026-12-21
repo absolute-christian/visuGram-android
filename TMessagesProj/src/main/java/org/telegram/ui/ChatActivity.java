@@ -224,6 +224,7 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LanguageDetector;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocalProfile;
+import org.telegram.messenger.VisuGramSync;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.LocationController;
 import org.telegram.messenger.MediaController;
@@ -3690,8 +3691,14 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
+    private Runnable cancelSyncedChat;
+
     @Override
     public void onFragmentDestroy() {
+        if (cancelSyncedChat != null) {
+            cancelSyncedChat.run();
+            cancelSyncedChat = null;
+        }
         if (swipeActionsHelper != null) {
             swipeActionsHelper.detach();
         }
@@ -32635,6 +32642,10 @@ public class ChatActivity extends BaseFragment implements
     public void onResume() {
         super.onResume();
         ChatScreenshotExportBridge.onChatResumed(this);
+        if (canShowLocalProfileHistory() && dialog_id > 0 && VisuGramSync.enabled(currentAccount)) {
+            if (cancelSyncedChat != null) cancelSyncedChat.run();
+            cancelSyncedChat = VisuGramSync.watch(currentAccount, dialog_id, true, () -> {});
+        }
         if (quickAttachOnResume != null) {
             Runnable action = quickAttachOnResume;
             quickAttachOnResume = null;

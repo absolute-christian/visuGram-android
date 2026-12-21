@@ -18,6 +18,7 @@ import androidx.annotation.Nullable;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.LocalProfile;
+import org.telegram.messenger.VisuGramSync;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
@@ -1669,6 +1670,23 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                 return;
             }
             int date = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+            if (VisuGramSync.enabled(currentAccount)) {
+                VisuGramSync.sendGram(currentAccount, user.id, amount, comment, (messageId, error) -> {
+                    if (error != null) {
+                        if (whenSent != null) whenSent.run(error);
+                        return;
+                    }
+                    final TL_wallet.walletTransaction transaction = new TL_wallet.walletTransaction();
+                    transaction.localMessageId = messageId;
+                    transaction.amount = amount;
+                    transaction.comment = comment;
+                    transaction.date = date;
+                    transaction.peer = createRecipientPeer(user, address == null ? "" : address, null);
+                    if (whenQueued != null) whenQueued.run(transaction);
+                    if (whenSent != null) whenSent.run(null);
+                });
+                return;
+            }
             int id = LocalProfile.transfer(currentAccount, user.id, amount, address, comment, date);
             if (id == 0) {
                 if (whenSent != null) whenSent.run("BALANCE_TOO_LOW");

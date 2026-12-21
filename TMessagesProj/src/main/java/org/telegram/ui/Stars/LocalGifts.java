@@ -10,6 +10,8 @@ import android.util.Base64;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocalProfile;
+import org.telegram.messenger.VisuGramSync;
+import org.json.JSONObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -52,16 +54,105 @@ public final class LocalGifts {
     }
 
     public static boolean hasGifts(int account, long dialogId) {
-        return LocalProfile.isEnabled(account)
-                && !LocalProfile.preferences(account).getString(giftsKey(dialogId), "").isEmpty();
+        return LocalProfile.isEnabled(account) && (!LocalProfile.preferences(account).getString(giftsKey(dialogId), "").isEmpty()
+                || !VisuGramSync.gifts(account, dialogId, false).isEmpty());
     }
 
     public static ArrayList<TL_stars.SavedStarGift> get(int account, long dialogId) {
-        return decode(LocalProfile.isEnabled(account) ? LocalProfile.preferences(account).getString(giftsKey(dialogId), "") : "");
+        return combined(account, dialogId, false);
     }
 
     public static ArrayList<TL_stars.SavedStarGift> history(int account, long dialogId) {
-        return decode(LocalProfile.isEnabled(account) ? LocalProfile.preferences(account).getString(historyKey(dialogId), "") : "");
+        return combined(account, dialogId, true);
+    }
+
+    private static ArrayList<TL_stars.SavedStarGift> local(int account, long dialogId, boolean history) {
+        return decode(LocalProfile.isEnabled(account) ? LocalProfile.preferences(account)
+                .getString(history ? historyKey(dialogId) : giftsKey(dialogId), "") : "");
+    }
+
+    private static ArrayList<TL_stars.SavedStarGift> combined(int account, long dialogId, boolean history) {
+        final ArrayList<TL_stars.SavedStarGift> rows = local(account, dialogId, history);
+        final ArrayList<TL_stars.SavedStarGift> remote = VisuGramSync.gifts(account, dialogId, history);
+        if (!history && VisuGramSync.profileLoaded(account, dialogId)) {
+            rows.removeIf(gift -> VisuGramSync.giftPublished(account, gift.saved_id)
+                    && VisuGramSync.pendingGift(account, VisuGramSync.giftKey(account, gift.saved_id)) == null);
+        }
+        final java.util.HashSet<String> keys = new java.util.HashSet<>();
+        for (TL_stars.SavedStarGift gift : rows) keys.add(VisuGramSync.giftKey(account, gift.saved_id));
+        for (TL_stars.SavedStarGift gift : remote) {
+            final String key = VisuGramSync.giftKey(account, gift.saved_id);
+            final org.json.JSONObject pending = history ? null : VisuGramSync.pendingGift(account, key);
+            if (pending != null) {
+                final String kind = pending.optString("kind");
+                if ("remove".equals(kind) || ("move".equals(kind) && pending.optLong("recipient") != dialogId)
+                        || (pending.has("parts") && !key.equals(pending.optString("giftId")))) continue;
+            }
+            if (keys.add(key)) rows.add(gift);
+        }
+        return rows;
+    }
+
+    public static void queueLegacyGifts(int account) {
+        final SharedPreferences prefs = LocalProfile.preferences(account);
+        for (String key : prefs.getAll().keySet()) {
+            if (!key.startsWith("gifts_")) continue;
+            final long peer;
+            try {
+                peer = Long.parseLong(key.substring("gifts_".length()));
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            for (TL_stars.SavedStarGift gift : local(account, peer, false)) {
+                if (gift.saved_id >= VisuGramSync.FIRST_CLOUD_GIFT || VisuGramSync.giftQueuedOrPublished(account, gift.saved_id)) continue;
+                final SharedPreferences.Editor editor = prefs.edit();
+                VisuGramSync.queueGift(account, editor, peer, gift, "import", 0, 0, 0);
+                editor.apply();
+            }
+        }
+    }
+
+    public static String syncWire(TL_stars.SavedStarGift gift) {
+        final ArrayList<TL_stars.SavedStarGift> values = new ArrayList<>();
+        values.add(gift);
+        final TL_stars.SavedStarGift copy = decode(encode(values)).get(0);
+        copy.from_id = null;
+        copy.flags &= ~2;
+        if (copy.name_hidden && copy.gift.attributes != null) {
+            copy.gift.attributes.removeIf(attribute -> attribute instanceof TL_stars.starGiftAttributeOriginalDetails);
+        }
+        values.set(0, copy);
+        return encode(values);
+    }
+
+    public static TL_stars.SavedStarGift readSyncGift(JSONObject record, int id) {
+        final String data = record.optString("wire");
+        if (data.isEmpty() || data.length() > 100000) return null;
+        final ArrayList<TL_stars.SavedStarGift> matches = decode(data);
+        if (matches.size() != 1) return null;
+        final TL_stars.SavedStarGift gift = matches.get(0);
+        gift.saved_id = gift.msg_id = id;
+        gift.date = record.optInt("date", gift.date);
+        final long sender = record.optLong("sender_id");
+        if (sender > 0 && !gift.name_hidden) {
+            final TLRPC.TL_peerUser from = new TLRPC.TL_peerUser();
+            from.user_id = sender;
+            gift.from_id = from;
+            gift.flags |= 2;
+        }
+        if (record.has("owner_hidden")) gift.unsaved = record.optBoolean("owner_hidden");
+        if (gift.gift instanceof TL_stars.TL_starGiftUnique) {
+            final long recipient = record.optLong("recipient_id");
+            if (recipient > 0) {
+                final TLRPC.TL_peerUser owner = new TLRPC.TL_peerUser();
+                owner.user_id = recipient;
+                gift.gift.owner_id = owner;
+                gift.gift.flags |= 1;
+            }
+            gift.gift.id = id;
+            gift.gift.slug = SLUG_PREFIX + Integer.toUnsignedString(id);
+        }
+        return gift;
     }
 
     public static TL_stars.SavedStarGift findMessage(int account, long dialogId, int id) {
@@ -135,7 +226,11 @@ public final class LocalGifts {
 
     private static void update(int account, long dialogId, TL_stars.SavedStarGift gift, boolean remove, long starsDelta) {
         if (!LocalProfile.isEnabled(account) || !isLocal(gift)) return;
-        ArrayList<TL_stars.SavedStarGift> gifts = get(account, dialogId);
+        ArrayList<TL_stars.SavedStarGift> gifts = local(account, dialogId, false);
+        if (dialogId == UserConfig.getInstance(account).getClientUserId() && gift.saved_id >= VisuGramSync.FIRST_CLOUD_GIFT
+                && gifts.stream().noneMatch(value -> value.saved_id == gift.saved_id)) {
+            gifts.add(gift);
+        }
         for (int i = 0; i < gifts.size(); i++) {
             if (gifts.get(i).saved_id == gift.saved_id) {
                 if (remove) {
@@ -149,7 +244,12 @@ public final class LocalGifts {
                     if (starsDelta < -stars) return;
                     editor.putLong("stars", stars + Math.min(starsDelta, Long.MAX_VALUE - stars));
                 }
+                VisuGramSync.spendLocally(account, editor, 0, -starsDelta);
+                importIfNeeded(account, editor, dialogId, gift);
+                VisuGramSync.queueGift(account, editor, dialogId, gift, remove ? "remove" : "update",
+                        0, Math.max(0, -starsDelta), Math.max(0, starsDelta));
                 editor.apply();
+                VisuGramSync.refresh(account);
                 refresh(account, dialogId);
                 NotificationCenter center = NotificationCenter.getInstance(account);
                 center.postNotificationName(NotificationCenter.localProfileMessagesChanged, dialogId);
@@ -159,17 +259,28 @@ public final class LocalGifts {
         }
     }
 
+    private static void importIfNeeded(int account, SharedPreferences.Editor editor, long dialogId, TL_stars.SavedStarGift gift) {
+        if (gift.saved_id < VisuGramSync.FIRST_CLOUD_GIFT && !VisuGramSync.giftQueuedOrPublished(account, gift.saved_id)) {
+            VisuGramSync.queueGift(account, editor, dialogId, gift, "import", 0, 0, 0);
+        }
+    }
+
     public static void reorderPinned(int account, long dialogId, ArrayList<TL_stars.SavedStarGift> pinned) {
         if (!LocalProfile.isEnabled(account)) return;
-        ArrayList<TL_stars.SavedStarGift> inventory = get(account, dialogId);
+        ArrayList<TL_stars.SavedStarGift> inventory = local(account, dialogId, false);
         ArrayList<TL_stars.SavedStarGift> ordered = new ArrayList<>();
+        final SharedPreferences.Editor editor = LocalProfile.preferences(account).edit();
         for (TL_stars.SavedStarGift gift : pinned) {
-            if (isLocal(gift) && inventory.removeIf(value -> value.saved_id == gift.saved_id)) {
+            if (isLocal(gift)) {
+                inventory.removeIf(value -> value.saved_id == gift.saved_id);
+                importIfNeeded(account, editor, dialogId, gift);
+                VisuGramSync.queueGift(account, editor, dialogId, gift, "update", 0, 0, 0, null, ordered.size());
                 ordered.add(gift);
             }
         }
         ordered.addAll(inventory);
-        LocalProfile.preferences(account).edit().putString(giftsKey(dialogId), encode(ordered)).apply();
+        editor.putString(giftsKey(dialogId), encode(ordered)).apply();
+        VisuGramSync.refresh(account);
         refresh(account, dialogId);
     }
 
@@ -241,7 +352,7 @@ public final class LocalGifts {
         int nextId = prefs.getInt("next_gift", FIRST_ID);
         final long balance = LocalProfile.balance(account);
         final long stars = LocalProfile.stars(account);
-        if (!isLocalId(nextId) || walletCost > balance || starsCost > stars) return null;
+        if (!isLocalId(nextId) || nextId >= VisuGramSync.FIRST_CLOUD_GIFT || walletCost > balance || starsCost > stars) return null;
 
         TLRPC.Peer owner = MessagesController.getInstance(account).getPeer(dialogId);
         if (owner == null) return null;
@@ -268,17 +379,20 @@ public final class LocalGifts {
             gift.flags |= 1 << 20;
         }
 
-        ArrayList<TL_stars.SavedStarGift> gifts = get(account, dialogId);
+        ArrayList<TL_stars.SavedStarGift> gifts = local(account, dialogId, false);
         gifts.add(0, gift);
-        ArrayList<TL_stars.SavedStarGift> events = history(account, dialogId);
+        ArrayList<TL_stars.SavedStarGift> events = local(account, dialogId, true);
         events.add(0, gift);
-        prefs.edit()
+        final SharedPreferences.Editor editor = prefs.edit()
                 .putString(giftsKey(dialogId), encode(gifts))
                 .putString(historyKey(dialogId), encode(events))
                 .putInt("next_gift", nextId + 1)
                 .putLong("balance", prefs.getLong("balance", LocalProfile.INITIAL_BALANCE) - walletCost)
-                .putLong("stars", stars - starsCost)
-                .apply();
+                .putLong("stars", stars - starsCost);
+        VisuGramSync.spendLocally(account, editor, walletCost, starsCost);
+        VisuGramSync.queueGift(account, editor, dialogId, gift, "new", walletCost, starsCost, 0);
+        editor.apply();
+        VisuGramSync.refresh(account);
         refresh(account, dialogId);
         NotificationCenter center = NotificationCenter.getInstance(account);
         center.postNotificationName(NotificationCenter.localProfileMessagesChanged, dialogId, gift.msg_id);
@@ -322,10 +436,20 @@ public final class LocalGifts {
     }
 
     public static TLRPC.TL_emojiStatusCollectible profileStatus(int account, long dialogId) {
-        if (!LocalProfile.isEnabled(account) || dialogId != UserConfig.getInstance(account).getClientUserId()) return null;
-        long id = LocalProfile.preferences(account).getLong("profile_gift", 0);
-        if (id == 0) return null;
-        TL_stars.SavedStarGift gift = find(account, dialogId, id);
+        if (!LocalProfile.isEnabled(account)) return null;
+        final boolean self = dialogId == UserConfig.getInstance(account).getClientUserId();
+        final JSONObject profile = VisuGramSync.profile(account, dialogId);
+        final long id = self ? LocalProfile.preferences(account).getLong("profile_gift", 0) : 0;
+        final String worn = profile == null ? "" : profile.optString("worn");
+        TL_stars.SavedStarGift gift = id == 0 ? null : find(account, dialogId, id);
+        if (gift == null && !worn.isEmpty()) {
+            for (TL_stars.SavedStarGift item : get(account, dialogId)) {
+                if (worn.equals(VisuGramSync.giftKey(account, item.saved_id))) {
+                    gift = item;
+                    break;
+                }
+            }
+        }
         if (gift == null || !(gift.gift instanceof TL_stars.TL_starGiftUnique)) return null;
         TLRPC.TL_emojiStatusCollectible status = MessagesController.emojiStatusCollectibleFromGift((TL_stars.TL_starGiftUnique) gift.gift);
         status.slug = gift.gift.slug;
@@ -333,19 +457,26 @@ public final class LocalGifts {
     }
 
     public static void setProfileGift(int account, long id) {
-        LocalProfile.preferences(account).edit().putLong("profile_gift", id).apply();
+        final SharedPreferences.Editor editor = LocalProfile.preferences(account).edit().putLong("profile_gift", id);
+        VisuGramSync.profileChanged(account, editor, VisuGramSync.WORN_GIFT);
+        editor.apply();
+        VisuGramSync.refresh(account);
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_EMOJI_STATUS);
     }
 
     public static boolean transfer(int account, long from, long to, TL_stars.SavedStarGift gift) {
         if (!LocalProfile.isEnabled(account) || !isLocal(gift) || !isLocal(gift.gift) || from == to || to == 0) return false;
-        final ArrayList<TL_stars.SavedStarGift> oldGifts = get(account, from);
-        if (!oldGifts.removeIf(value -> value.saved_id == gift.saved_id)) return false;
+        final ArrayList<TL_stars.SavedStarGift> oldGifts = local(account, from, false);
+        if (!oldGifts.removeIf(value -> value.saved_id == gift.saved_id)
+                && (from != UserConfig.getInstance(account).getClientUserId()
+                    || gift.saved_id < VisuGramSync.FIRST_CLOUD_GIFT)) return false;
         final TLRPC.Peer recipient = MessagesController.getInstance(account).getPeer(to);
         if (recipient == null) return false;
         SharedPreferences prefs = LocalProfile.preferences(account);
         int nextId = prefs.getInt("next_gift", FIRST_ID);
         if (!isLocalId(nextId)) return false;
+        final SharedPreferences.Editor editor = prefs.edit();
+        importIfNeeded(account, editor, from, gift);
         gift.gift.owner_id = recipient;
         gift.gift.resell_amount = null;
         gift.gift.resale_ton_only = false;
@@ -354,16 +485,17 @@ public final class LocalGifts {
         gift.pinned_to_top = false;
         gift.unsaved = false;
         gift.date = ConnectionsManager.getInstance(account).getCurrentTime();
-        final ArrayList<TL_stars.SavedStarGift> newGifts = get(account, to);
+        final ArrayList<TL_stars.SavedStarGift> newGifts = local(account, to, false);
         newGifts.add(0, gift);
-        ArrayList<TL_stars.SavedStarGift> events = history(account, to);
+        ArrayList<TL_stars.SavedStarGift> events = local(account, to, true);
         events.add(0, gift);
-        prefs.edit()
-                .putString(giftsKey(from), encode(oldGifts))
+        editor.putString(giftsKey(from), encode(oldGifts))
                 .putString(giftsKey(to), encode(newGifts))
                 .putString(historyKey(to), encode(events))
-                .putInt("next_gift", nextId + 1)
-                .apply();
+                .putInt("next_gift", nextId + 1);
+        VisuGramSync.queueGift(account, editor, to, gift, "move", 0, 0, 0);
+        editor.apply();
+        VisuGramSync.refresh(account);
         refresh(account, from);
         refresh(account, to);
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, from);
@@ -409,14 +541,24 @@ public final class LocalGifts {
             failed.run();
             return;
         }
+        final SharedPreferences.Editor editor = prefs.edit();
+        final ArrayList<TL_stars.SavedStarGift> remaining = local(account, dialogId, false);
+        final org.json.JSONArray ingredients = new org.json.JSONArray();
+        for (TL_stars.SavedStarGift part : selected) {
+            importIfNeeded(account, editor, dialogId, part);
+            ingredients.put(VisuGramSync.giftKey(account, part.saved_id));
+            remaining.removeIf(gift -> gift.saved_id == part.saved_id);
+        }
         if (Utilities.random.nextInt(1000) >= chance) {
-            prefs.edit().putString(giftsKey(dialogId), encode(inventory)).apply();
+            VisuGramSync.queueGift(account, editor, dialogId, null, "consume", 0, 0, 0, ingredients, null);
+            editor.putString(giftsKey(dialogId), encode(remaining)).apply();
+            VisuGramSync.refresh(account);
             refresh(account, dialogId);
             NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, dialogId);
             completed.run(null);
             return;
         }
-        TL_stars.SavedStarGift result = selected.get(0);
+        TL_stars.SavedStarGift result = decode(encode(new ArrayList<>(selected.subList(0, 1)))).get(0);
         StarGiftPreviewSheet.Attributes attributes = new StarGiftPreviewSheet.Attributes(
                 StarsController.findAttribute(parts.get(Utilities.random.nextInt(parts.size())).attributes, TL_stars.starGiftAttributeBackdrop.class),
                 StarsController.findAttribute(parts.get(Utilities.random.nextInt(parts.size())).attributes, TL_stars.starGiftAttributePattern.class),
@@ -429,11 +571,14 @@ public final class LocalGifts {
         result.flags &= ~(1 << 20);
         result.pinned_to_top = false;
         result.unsaved = false;
-        inventory.add(0, result);
-        ArrayList<TL_stars.SavedStarGift> events = history(account, dialogId);
+        remaining.add(0, result);
+        ArrayList<TL_stars.SavedStarGift> events = local(account, dialogId, true);
         events.add(0, result);
-        prefs.edit().putString(giftsKey(dialogId), encode(inventory))
-                .putString(historyKey(dialogId), encode(events)).putInt("next_gift", nextId + 1).apply();
+        editor.putString(giftsKey(dialogId), encode(remaining))
+                .putString(historyKey(dialogId), encode(events)).putInt("next_gift", nextId + 1);
+        VisuGramSync.queueGift(account, editor, dialogId, result, "craft", 0, 0, 0, ingredients, null);
+        editor.apply();
+        VisuGramSync.refresh(account);
         refresh(account, dialogId);
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.localProfileMessagesChanged, dialogId, result.msg_id);
         completed.run(result);
@@ -447,7 +592,8 @@ public final class LocalGifts {
         message.from_id = gift.from_id;
         message.peer_id = MessagesController.getInstance(account).getPeer(dialogId);
         message.date = gift.date;
-        message.out = true;
+        message.out = gift.from_id == null || gift.from_id.user_id == UserConfig.getInstance(account).getClientUserId();
+        if (message.from_id != null) message.flags |= 256;
         message.message = "";
         if (gift.gift instanceof TL_stars.TL_starGiftUnique) {
             TLRPC.TL_messageActionStarGiftUnique action = new TLRPC.TL_messageActionStarGiftUnique();

@@ -78,6 +78,7 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
 import org.telegram.messenger.LocalProfile;
 import org.telegram.messenger.VisuGramWalletSync;
+import org.telegram.messenger.VisuGramSync;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
@@ -1168,6 +1169,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         return !hasCollectibles && transactionsList != null
                 && transactionsList.allTransactions.isEmpty()
                 && !VisuGramWalletSync.hasHistory(currentAccount)
+                && VisuGramSync.ledger(currentAccount).isEmpty()
                 && !transactionsList.isLoading()
                 && transactionsList.isEndReached();
     }
@@ -3711,6 +3713,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         // Keep one background while transaction rows animate in and out.
         adapter.whiteSectionStart();
         final ArrayList<TL_wallet.walletTransaction> adjustments = VisuGramWalletSync.history(currentAccount);
+        adjustments.addAll(VisuGramSync.ledger(currentAccount));
         boolean hasTransactions = false;
         if (transactionsList != null) {
             final ArrayList<TL_wallet.walletTransaction> rows;
@@ -3744,6 +3747,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         @Override
         public void run() {
             VisuGramWalletSync.sync(currentAccount);
+            VisuGramSync.refreshLedger(currentAccount);
             if (VisuGramWalletSync.connected(currentAccount) && LocalProfile.isEnabled(currentAccount)) {
                 AndroidUtilities.runOnUIThread(this, 30000);
             }
@@ -3890,9 +3894,13 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         }
         if (item.object instanceof TL_wallet.walletTransaction) {
             final TL_wallet.walletTransaction transaction = (TL_wallet.walletTransaction) item.object;
-            if (VisuGramWalletSync.isAdjustment(transaction)) {
+            if (VisuGramWalletSync.isAdjustment(transaction) || VisuGramSync.isLedgerEntry(transaction)) {
+                final boolean adjustment = VisuGramWalletSync.isAdjustment(transaction);
+                final int title = transaction.incoming
+                        ? adjustment ? R.string.VisuGramWalletCredit : R.string.WalletIncomingTransfer
+                        : adjustment ? R.string.VisuGramWalletDebit : R.string.WalletOutgoingTransfer;
                 showDialog(new AlertDialog.Builder(getContext(), getResourceProvider())
-                        .setTitle(getString(transaction.incoming ? R.string.VisuGramWalletCredit : R.string.VisuGramWalletDebit))
+                        .setTitle(getString(title))
                         .setMessage((transaction.incoming ? "+" : "−") + GramWallet.formatGramsWithUnit(transaction.amount)
                                 + "\n\n" + transaction.comment)
                         .setPositiveButton(getString(R.string.OK), null)

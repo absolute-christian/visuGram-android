@@ -222,6 +222,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.VisuGramBadges;
+import org.telegram.messenger.VisuGramSync;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
@@ -2644,8 +2645,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         return !isPulledDown;
     }
 
+    private Runnable cancelSyncedProfile;
+
     @Override
     public void onFragmentDestroy() {
+        if (cancelSyncedProfile != null) {
+            cancelSyncedProfile.run();
+            cancelSyncedProfile = null;
+        }
         if (cancelProfileBadgeLoad != null) {
             cancelProfileBadgeLoad.run();
             cancelProfileBadgeLoad = null;
@@ -10461,6 +10468,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         loadVisuGramBadge();
+        if (cancelSyncedProfile == null && currentEncryptedChat == null && userId > 0 && VisuGramSync.enabled(currentAccount)) {
+            cancelSyncedProfile = VisuGramSync.watch(currentAccount, userId, false, () -> {
+                if (isFinished) return;
+                updateRowsIds();
+                updateProfileData(false);
+                if (listAdapter != null) listAdapter.notifyDataSetChanged();
+            });
+        } else if (cancelSyncedProfile != null) {
+            VisuGramSync.refreshView(currentAccount, userId, false);
+        }
         updateProfileData(true);
 
         nowPlayingHandler.postDelayed(nowPlayingRunnable, NOW_PLAYING_THRESHOLD);
