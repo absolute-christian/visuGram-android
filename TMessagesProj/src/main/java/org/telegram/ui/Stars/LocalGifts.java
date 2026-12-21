@@ -573,15 +573,16 @@ public final class LocalGifts {
         message.local_id = gift.msg_id;
         message.dialog_id = dialogId;
         message.from_id = gift.from_id;
-        message.peer_id = MessagesController.getInstance(account).getPeer(dialogId);
+        final long self = UserConfig.getInstance(account).getClientUserId();
+        message.out = gift.from_id == null || gift.from_id.user_id == self;
+        message.peer_id = MessagesController.getInstance(account).getPeer(!message.out && dialogId > 0 ? self : dialogId);
         message.date = gift.date;
-        message.out = gift.from_id == null || gift.from_id.user_id == UserConfig.getInstance(account).getClientUserId();
         if (message.from_id != null) message.flags |= 256;
         message.message = "";
         if (gift.gift instanceof TL_stars.TL_starGiftUnique) {
             TLRPC.TL_messageActionStarGiftUnique action = new TLRPC.TL_messageActionStarGiftUnique();
             action.gift = gift.gift;
-            action.peer = message.peer_id;
+            action.peer = dialogId < 0 ? message.peer_id : null;
             action.from_id = gift.from_id;
             action.name_hidden = gift.name_hidden;
             action.message = gift.message;

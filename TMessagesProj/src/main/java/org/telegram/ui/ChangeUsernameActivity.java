@@ -243,7 +243,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                 final String phone = LocalProfile.phone(currentAccount, getUserId());
                 username = phone.startsWith("888") ? phone.substring(3) : "";
             } else {
-                usernames = LocalProfile.usernames(currentAccount);
+                loadLocalUsernames();
             }
         } else if (user != null) {
             username = null;
@@ -308,26 +308,17 @@ public class ChangeUsernameActivity extends BaseFragment {
                         focusUsernameField(true);
                         return;
                     }
-                    final AlertDialog.Builder options = new AlertDialog.Builder(getContext(), getResourceProvider());
-                    if (localEditor && username.active) {
-                        final boolean primary = username.username.equalsIgnoreCase(LocalProfile.preferredUsername(currentAccount, getUserId()));
-                        options.setNeutralButton(LocaleController.getString(primary ? R.string.VisuGramRestorePrimaryUsername
-                                : R.string.VisuGramMakePrimaryUsername), (dialog, which) -> {
-                            LocalProfile.setUsernames(currentAccount, usernames, primary ? "" : username.username);
-                            adapter.notifyDataSetChanged();
-                        });
+                    if (localEditor) {
+                        showLocalUsernameOptions(username);
+                        return;
                     }
-                    options.setTitle(username.active ? LocaleController.getString(R.string.UsernameDeactivateLink) : LocaleController.getString(R.string.UsernameActivateLink))
+                    new AlertDialog.Builder(getContext(), getResourceProvider())
+                        .setTitle(username.active ? LocaleController.getString(R.string.UsernameDeactivateLink) : LocaleController.getString(R.string.UsernameActivateLink))
                         .setMessage(username.active ? LocaleController.getString(R.string.UsernameDeactivateLinkProfileMessage) : LocaleController.getString(R.string.UsernameActivateLinkProfileMessage))
                         .setPositiveButton(username.active ? LocaleController.getString(R.string.Hide) : LocaleController.getString(R.string.Show), (di, e) -> {
                             boolean wasActive = username.active;
                             String reqUsername = username.username;
                             boolean reqActive = !username.active;
-                            if (localEditor) {
-                                toggleUsername(position, reqActive);
-                                LocalProfile.setUsernames(currentAccount, usernames);
-                                return;
-                            }
                             TLObject req;
                             if (botId == 0) {
                                 TL_account.toggleUsername toggle = new TL_account.toggleUsername();
@@ -411,6 +402,74 @@ public class ChangeUsernameActivity extends BaseFragment {
         return fragmentView;
     }
 
+
+    private String nativePrimaryUsername() {
+        return UserObject.getPublicUsername(getUser());
+    }
+
+    private void loadLocalUsernames() {
+        final String original = nativePrimaryUsername();
+        final String primary = LocalProfile.preferredUsername(currentAccount, getUserId());
+        usernames = LocalProfile.usernames(currentAccount);
+        final TLRPC.User user = getUser();
+        if (user != null) {
+            for (TLRPC.TL_username entry : user.usernames) {
+                if (entry.editable || entry.username.equalsIgnoreCase(original)
+                        || usernames.stream().anyMatch(local -> local.username.equalsIgnoreCase(entry.username))) continue;
+                final TLRPC.TL_username copy = new TLRPC.TL_username();
+                copy.username = entry.username;
+                copy.active = entry.active;
+                usernames.add(copy);
+            }
+        }
+        usernames.removeIf(entry -> entry.username.equalsIgnoreCase(original));
+        usernames.sort((first, second) -> Boolean.compare(second.active, first.active));
+        for (int i = 0; !primary.isEmpty() && i < usernames.size(); i++) {
+            if (!primary.equalsIgnoreCase(usernames.get(i).username)) continue;
+            usernames.add(0, usernames.remove(i));
+            if (!TextUtils.isEmpty(original)) {
+                final TLRPC.TL_username previous = new TLRPC.TL_username();
+                previous.username = original;
+                previous.active = true;
+                usernames.add(1, previous);
+            }
+            break;
+        }
+    }
+
+    private void saveLocalUsernames(String primary) {
+        final String original = nativePrimaryUsername();
+        final ArrayList<TLRPC.TL_username> aliases = new ArrayList<>(usernames);
+        aliases.removeIf(entry -> entry.username.equalsIgnoreCase(original));
+        LocalProfile.setUsernames(currentAccount, aliases, primary);
+        loadLocalUsernames();
+        adapter.notifyDataSetChanged();
+    }
+
+    private void showLocalUsernameOptions(TLRPC.TL_username entry) {
+        final String selected = LocalProfile.preferredUsername(currentAccount, getUserId());
+        final boolean original = entry.username.equalsIgnoreCase(nativePrimaryUsername());
+        final boolean primary = entry.username.equalsIgnoreCase(selected);
+        final AlertDialog.Builder options = new AlertDialog.Builder(getContext(), getResourceProvider())
+                .setTitle("@" + entry.username)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        if (original || primary) {
+            options.setPositiveButton(LocaleController.getString(R.string.VisuGramRestorePrimaryUsername),
+                    (dialog, which) -> saveLocalUsernames(""));
+        } else {
+            options.setPositiveButton(LocaleController.getString(R.string.VisuGramMakePrimaryUsername), (dialog, which) -> {
+                entry.active = true;
+                saveLocalUsernames(entry.username);
+            });
+        }
+        if (!original) {
+            options.setNeutralButton(LocaleController.getString(entry.active ? R.string.Hide : R.string.Show), (dialog, which) -> {
+                entry.active = !entry.active;
+                saveLocalUsernames(selected);
+            });
+        }
+        options.show();
+    }
 
     public void toggleUsername(TLRPC.TL_username username, boolean newActive) {
         toggleUsername(username, newActive, false);
@@ -559,6 +618,9 @@ public class ChangeUsernameActivity extends BaseFragment {
                         editableUsernameCell = null;
                     }
                     cell.set(username, position < getItemCount() - 2, false, botId);
+                    if (localEditor && username.username.equalsIgnoreCase(LocalProfile.preferredUsername(currentAccount, getUserId()))) {
+                        cell.setPrimary();
+                    }
                     break;
                 case VIEW_TYPE_HELP1:
                     break;
@@ -655,7 +717,10 @@ public class ChangeUsernameActivity extends BaseFragment {
         }
         needReorder = false;
         if (localEditor) {
-            LocalProfile.setUsernames(currentAccount, this.usernames);
+            final String first = usernames.isEmpty() ? "" : usernames.get(0).username;
+            final String primary = first.equalsIgnoreCase(firstUsernameBeforeDrag)
+                    ? LocalProfile.preferredUsername(currentAccount, getUserId()) : first;
+            saveLocalUsernames(primary);
             return;
         }
         ArrayList<String> usernames = new ArrayList<>();
@@ -1065,6 +1130,10 @@ public class ChangeUsernameActivity extends BaseFragment {
             animateValueTextColor(active || editable, animated);
         }
 
+        public void setPrimary() {
+            activeView.setText(LocaleController.getString(R.string.VisuGramPrimaryUsername), false);
+        }
+
         protected String getUsernameEditable() {
             return null;
         }
@@ -1210,6 +1279,8 @@ public class ChangeUsernameActivity extends BaseFragment {
     }
 
 
+    private String firstUsernameBeforeDrag = "";
+
     public class TouchHelperCallback extends ItemTouchHelper.Callback {
 
         @Override
@@ -1248,6 +1319,9 @@ public class ChangeUsernameActivity extends BaseFragment {
             if (actionState == ItemTouchHelper.ACTION_STATE_IDLE) {
                 sendReorder();
             } else {
+                if (localEditor && actionState == ItemTouchHelper.ACTION_STATE_DRAG && !usernames.isEmpty()) {
+                    firstUsernameBeforeDrag = usernames.get(0).username;
+                }
                 listView.cancelClickRunnables(false);
                 viewHolder.itemView.setPressed(true);
             }
@@ -1511,9 +1585,8 @@ public class ChangeUsernameActivity extends BaseFragment {
                 int activeCount = 0;
                 while (activeCount < usernames.size() && usernames.get(activeCount).active) activeCount++;
                 usernames.add(activeCount, added);
-                LocalProfile.setUsernames(currentAccount, usernames);
                 username = "";
-                adapter.notifyDataSetChanged();
+                saveLocalUsernames(LocalProfile.preferredUsername(currentAccount, getUserId()));
             }
         }));
         getConnectionsManager().bindRequestToGuid(requestId, getClassGuid());

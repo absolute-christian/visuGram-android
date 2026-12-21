@@ -3135,8 +3135,13 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
                         sheet[0].dismiss();
                     });
                 }
-                if (adminCredit && (user == null || UserObject.isDeleted(user))) {
-                    table.addRow(LocaleController.getString(R.string.WalletSender), adminName[0]);
+                if (user == null || UserObject.isDeleted(user)) {
+                    if (adminCredit) {
+                        table.addRow(LocaleController.getString(R.string.WalletSender), adminName[0]);
+                    } else if (VisuGramSync.isLedgerEntry(t)) {
+                        table.addRow(LocaleController.getString(incoming ? R.string.WalletSender : R.string.WalletRecipient),
+                                Long.toString(peer.user_id));
+                    }
                 }
                 if (!TextUtils.isEmpty(peer.domain) && !TextUtils.isEmpty(peer.address)) {
                     table.addRowLink(LocaleController.getString(R.string.WalletDomain), peer.domain, () -> {

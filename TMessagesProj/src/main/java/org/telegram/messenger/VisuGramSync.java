@@ -544,7 +544,7 @@ public final class VisuGramSync {
         final boolean gram = "gram".equals(row.optString("kind"));
         if (peer <= 0) {
             if (live && !gram && row.optBoolean("anonymous")) {
-                NotificationsController.getInstance(account).showSyncedAnonymousGift(readLong(row, "cursor", 0), row.optLong("date"));
+                NotificationsController.getInstance(account).showSyncedIncomingFallback(readLong(row, "cursor", 0), row.optLong("date"), null);
             }
             return;
         }
@@ -580,7 +580,11 @@ public final class VisuGramSync {
         final org.telegram.ui.ActionBar.BaseFragment active = LaunchActivity.getSafeLastFragment();
         final boolean read = !ApplicationLoader.mainInterfacePaused && active instanceof ChatActivity
                 && active.getCurrentAccount() == account && ((ChatActivity) active).getDialogId() == peer;
-        controller.showSyncedInboxMessage(message, read, live);
+        final boolean haveSender = controller.getUser(peer) != null;
+        controller.showSyncedInboxMessage(message, read, live, haveSender);
+        if (live && !read && !haveSender) {
+            NotificationsController.getInstance(account).showSyncedIncomingFallback(readLong(row, "cursor", 0), row.optLong("date"), message);
+        }
     }
 
     private static ViewData ownProfile(Session session) {

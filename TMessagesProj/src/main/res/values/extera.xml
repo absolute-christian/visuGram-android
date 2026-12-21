@@ -1476,4 +1476,5 @@
     <string name="VisuGramSyncPaused">Off</string>
     <string name="VisuGramSyncEnableInfo">Show your synchronized profile and gifts.</string>
     <string name="VisuGramSyncDisableInfo">Show profile settings and gifts from this device.</string>
+    <string name="VisuGramPrimaryUsername">Primary username</string>
 </resources>

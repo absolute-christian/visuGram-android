@@ -389,26 +389,36 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     // Wallet requests are local notifications, never synthetic chat messages or stored FCM messages.
-    public void showSyncedAnonymousGift(long event, long date) {
+    public void showSyncedIncomingFallback(long event, long date, MessageObject message) {
         notificationsQueue.postRunnable(() -> {
-            if (!getUserConfig().isClientActivated() || !isGlobalNotificationsEnabled(0, false, false)
+            final long peer = message == null ? 0 : message.getDialogId();
+            if (!getUserConfig().isClientActivated() || peer == 0 && !isGlobalNotificationsEnabled(0, false, false)
+                    || peer != 0 && getMessagesController().isDialogMuted(peer, 0)
                     || !SharedConfig.showNotificationsForAllAccounts && currentAccount != UserConfig.selectedAccount) return;
             try {
                 checkOtherNotificationsChannel();
                 final Intent intent = new Intent(ApplicationLoader.applicationContext, LaunchActivity.class);
                 intent.putExtra("currentAccount", currentAccount);
-                final PendingIntent open = PendingIntent.getActivity(ApplicationLoader.applicationContext, currentAccount,
+                if (peer != 0) intent.putExtra("userId", peer);
+                final int requestCode = Long.hashCode(event);
+                final PendingIntent open = PendingIntent.getActivity(ApplicationLoader.applicationContext, requestCode,
                         intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                final boolean showPreview = !AndroidUtilities.needShowPasscode() && !SharedConfig.isWaitingForPasscodeEnter
+                        && getAccountInstance().getNotificationsSettings().getBoolean("EnablePreviewAll", true);
+                final String alert = !showPreview ? LocaleController.getString(R.string.YouHaveNewMessage)
+                        : message != null && message.messageOwner.action instanceof TLRPC.TL_messageActionGramTransfer
+                        ? getGramTransferNotification(message, null)
+                        : LocaleController.getString(R.string.Gift2ActionTitleAnonymous);
                 final NotificationCompat.Builder builder = new NotificationCompat.Builder(
                         ApplicationLoader.applicationContext, OTHER_NOTIFICATIONS_CHANNEL == null ? "Other" : OTHER_NOTIFICATIONS_CHANNEL)
                         .setSmallIcon(IconManager.getNotificationIcon())
                         .setContentTitle(LocaleController.getString(R.string.AppName))
-                        .setContentText(LocaleController.getString(R.string.Gift2ActionTitleAnonymous))
+                        .setContentText(alert)
                         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                         .setWhen(date * 1000L)
                         .setAutoCancel(true)
                         .setContentIntent(open);
-                notificationManager.notify("gift_" + currentAccount, Long.hashCode(event), builder.build());
+                notificationManager.notify("synced_inbox_" + currentAccount, requestCode, builder.build());
             } catch (Exception error) {
                 FileLog.e(error);
             }

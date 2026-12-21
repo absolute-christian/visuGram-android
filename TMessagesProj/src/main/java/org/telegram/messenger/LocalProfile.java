@@ -129,13 +129,16 @@ public final class LocalProfile {
             final ArrayList<TLRPC.TL_username> extra = self ? usernames(account)
                     : readUsernames(profile == null ? "[]" : profile.optString("usernames", "[]"));
             for (TLRPC.TL_username username : extra) {
-                boolean duplicate = username.username.equalsIgnoreCase(user.username);
-                for (TLRPC.TL_username existing : user.usernames) {
-                    duplicate |= username.username.equalsIgnoreCase(existing.username);
+                if (username.username.equalsIgnoreCase(user.username)) continue;
+                int existingIndex = -1;
+                for (int i = 0; i < result.size(); i++) {
+                    if (username.username.equalsIgnoreCase(result.get(i).username)) {
+                        existingIndex = i;
+                        break;
+                    }
                 }
-                if (!duplicate) {
-                    result.add(username);
-                }
+                if (existingIndex == -1) result.add(username);
+                else result.set(existingIndex, username);
             }
         }
         final String preferred = preferredUsername(account, user.id);
@@ -163,9 +166,16 @@ public final class LocalProfile {
     }
 
     public static void setUsernames(int account, ArrayList<TLRPC.TL_username> usernames, String preferred) {
+        final ArrayList<TLRPC.TL_username> ordered = new ArrayList<>(usernames);
+        for (int i = 0; i < ordered.size(); i++) {
+            if (ordered.get(i).active && preferred.equalsIgnoreCase(ordered.get(i).username)) {
+                ordered.add(0, ordered.remove(i));
+                break;
+            }
+        }
         JSONArray array = new JSONArray();
         try {
-            for (TLRPC.TL_username username : usernames) {
+            for (TLRPC.TL_username username : ordered) {
                 array.put(new JSONObject().put("name", username.username).put("active", username.active));
             }
         } catch (JSONException error) {

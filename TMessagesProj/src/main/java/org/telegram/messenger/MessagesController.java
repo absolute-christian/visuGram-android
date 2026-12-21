@@ -22240,7 +22240,7 @@ public class MessagesController extends BaseController implements NotificationCe
         getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
     }
 
-    public void showSyncedInboxMessage(MessageObject message, boolean read, boolean live) {
+    public void showSyncedInboxMessage(MessageObject message, boolean read, boolean live, boolean notifyByDialog) {
         final long peer = message.getDialogId();
         final TLRPC.Dialog previous = getDialog(peer);
         if (!live && previous != null && previous.last_message_date > message.messageOwner.date) return;
@@ -22259,10 +22259,12 @@ public class MessagesController extends BaseController implements NotificationCe
         if (live && !read && dialog != null) {
             if (dialog.unread_count == 0 && !isDialogMuted(peer, 0)) unreadUnmutedDialogs++;
             dialog.unread_count++;
-            getNotificationsController().processNewMessages(messages, true, false, null);
-            final org.telegram.messenger.support.LongSparseIntArray counts = new org.telegram.messenger.support.LongSparseIntArray();
-            counts.put(peer, dialog.unread_count);
-            getNotificationsController().processDialogsUpdateRead(counts);
+            if (notifyByDialog) {
+                getNotificationsController().processNewMessages(messages, true, false, null);
+                final org.telegram.messenger.support.LongSparseIntArray counts = new org.telegram.messenger.support.LongSparseIntArray();
+                counts.put(peer, dialog.unread_count);
+                getNotificationsController().processDialogsUpdateRead(counts);
+            }
         }
         if (updated || live && !read) {
             sortDialogs(null);

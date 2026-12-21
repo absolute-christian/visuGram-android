@@ -3184,7 +3184,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     presentFragment(new PeerColorActivity(0).startOnProfile().setOnApplied(ProfileActivity.this));
                 } else if (id == copy_link_profile) {
                     TLRPC.User user = getMessagesController().getUser(userId);
-                    if (AndroidUtilities.addToClipboard(getMessagesController().linkPrefix + "/" + UserObject.getPublicUsername(user))) {
+                    if (AndroidUtilities.addToClipboard(getMessagesController().linkPrefix + "/" + LocalProfile.displayedUsername(currentAccount, user))) {
                         BulletinFactory.of(ProfileActivity.this).createCopyLinkBulletin().show();
                     }
                 } else if (id == set_username) {
@@ -4333,7 +4333,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             presentFragment(new QrShareActivity(args));
                         });
                         itemOptions.add(R.drawable.msg_copy, getString(R.string.ProfileCopyUsername), () -> {
-                            AndroidUtilities.addToClipboard("@" + UserObject.getPublicUsername(user));
+                            AndroidUtilities.addToClipboard("@" + LocalProfile.displayedUsername(currentAccount, user));
                         });
                         itemOptions.add(R.drawable.msg_edit, getString(R.string.ProfileUsernameEdit), () -> {
                             presentFragment(new ChangeUsernameActivity());
@@ -6941,9 +6941,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
                 if (botInfo != null && userInfo != null && !TextUtils.isEmpty(userInfo.about)) {
-                    text = String.format("%s https://" + getMessagesController().linkPrefix + "/%s", userInfo.about, UserObject.getPublicUsername(user));
+                    text = String.format("%s https://" + getMessagesController().linkPrefix + "/%s", userInfo.about, LocalProfile.displayedUsername(currentAccount, user));
                 } else {
-                    text = String.format("https://" + getMessagesController().linkPrefix + "/%s", UserObject.getPublicUsername(user));
+                    text = String.format("https://" + getMessagesController().linkPrefix + "/%s", LocalProfile.displayedUsername(currentAccount, user));
                 }
             } else if (chatId != 0) {
                 TLRPC.Chat chat = getMessagesController().getChat(chatId);
@@ -11774,7 +11774,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 versionRow = rowCount++;
             } else {
-                String username = UserObject.getPublicUsername(user);
+                String username = LocalProfile.displayedUsername(currentAccount, user);
                 final ArrayList<TLRPC.TL_username> additionalUsernames = LocalProfile.profileUsernames(currentAccount, user);
                 if (TextUtils.isEmpty(username)) {
                     for (TLRPC.TL_username candidate : additionalUsernames) {
@@ -17742,7 +17742,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             copyButton = getString(R.string.ProfileLocationCopy);
             copiedText = getString(R.string.BusinessLocationCopied);
         } else if (position == usernameRow) {
-            textToCopy = UserObject.getPublicUsername(user);
+            textToCopy = LocalProfile.displayedUsername(currentAccount, user);
             if (textToCopy != null) textToCopy = "@" + textToCopy;
             copyButton = getString(R.string.ProfileCopyUsername);
             copiedText = getString(R.string.UsernameCopied);

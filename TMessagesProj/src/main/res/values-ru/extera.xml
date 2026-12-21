@@ -1430,4 +1430,5 @@
     <string name="VisuGramSyncPaused">Выключена</string>
     <string name="VisuGramSyncEnableInfo">Показывать профиль и подарки из синхронизации.</string>
     <string name="VisuGramSyncDisableInfo">Показывать настройки профиля и подарки с этого устройства.</string>
+    <string name="VisuGramPrimaryUsername">Основной юзернейм</string>
 </resources>
