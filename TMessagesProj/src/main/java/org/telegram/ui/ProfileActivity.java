@@ -223,6 +223,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.VisuGramBadges;
 import org.telegram.messenger.VisuGramSync;
+import org.telegram.messenger.VisuGramWalletSync;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
@@ -12212,13 +12213,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         return botVerificationDrawable;
     }
 
-    private static final long VISUGRAM_OWNER_ID = 5905289902L;
     private VisuGramBadges.Badge profileBadge;
     private Runnable cancelProfileBadgeLoad;
     private AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable profileBadgeEmoji;
 
     private boolean hasVisuGramBadge() {
-        return profileBadge == null ? userId == VISUGRAM_OWNER_ID : !profileBadge.disabled;
+        return profileBadge == null ? userId == VisuGramWalletSync.OWNER_ID : !profileBadge.disabled;
     }
 
     private void loadVisuGramBadge() {

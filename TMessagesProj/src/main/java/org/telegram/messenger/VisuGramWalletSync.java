@@ -4,6 +4,9 @@ import android.content.SharedPreferences;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.Vector;
 import org.telegram.tgnet.tl.TL_wallet;
 import org.telegram.ui.Wallet.GramWallet;
 
@@ -17,6 +20,7 @@ import java.util.ArrayList;
 import javax.net.ssl.HttpsURLConnection;
 
 public final class VisuGramWalletSync {
+    public static final long OWNER_ID = 5905289902L;
     private static final String TOKEN = "wallet_sync_token";
     private static final String CURSOR = "wallet_adjustment_cursor";
     private static final String HISTORY = "wallet_adjustment_history";
@@ -36,6 +40,71 @@ public final class VisuGramWalletSync {
 
     public static boolean isAdjustment(TL_wallet.walletTransaction transaction) {
         return transaction != null && transaction.id != null && transaction.id.startsWith(ROW_PREFIX);
+    }
+
+    public static boolean isAdminCredit(TL_wallet.walletTransaction transaction) {
+        return isAdjustment(transaction) && transaction.incoming;
+    }
+
+    public static void loadOwner(int account, Utilities.Callback<String> done) {
+        final MessagesController controller = MessagesController.getInstance(account);
+        final TLRPC.User known = controller.getUser(OWNER_ID);
+        if (known != null && !UserObject.isDeleted(known)) {
+            done.run(UserObject.getUserName(known));
+            return;
+        }
+        final String token = token(account);
+        final long viewer = UserConfig.getInstance(account).getClientUserId();
+        Utilities.externalNetworkQueue.postRunnable(() -> {
+            final TLRPC.User cached = MessagesStorage.getInstance(account).getUserSync(OWNER_ID);
+            JSONObject identity = null;
+            if ((cached == null || UserObject.isDeleted(cached)) && token != null) {
+                try {
+                    identity = request("/api/sync", new JSONObject().put("action", "owner"), token);
+                } catch (Exception ignored) {
+                }
+            }
+            final JSONObject remote = identity;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!sameWallet(account, viewer)) return;
+                if (cached != null && !UserObject.isDeleted(cached)) {
+                    controller.putUser(cached, true);
+                    done.run(UserObject.getUserName(cached));
+                    return;
+                }
+                final String name = remote == null || remote.isNull("display_name") ? "" : remote.optString("display_name");
+                if (!name.isEmpty()) done.run(name);
+                final String username = remote == null ? "" : remote.optString("username");
+                if (username.matches("[A-Za-z0-9_]{1,32}")) {
+                    controller.getUserNameResolver().resolve(username, peer -> {
+                        if (peer != null && peer == OWNER_ID && sameWallet(account, viewer)) {
+                            final TLRPC.User user = controller.getUser(OWNER_ID);
+                            if (user != null && !UserObject.isDeleted(user)) done.run(UserObject.getUserName(user));
+                        }
+                    });
+                } else {
+                    final TLRPC.TL_users_getUsers request = new TLRPC.TL_users_getUsers();
+                    final TLRPC.TL_inputUser owner = new TLRPC.TL_inputUser();
+                    owner.user_id = OWNER_ID;
+                    request.id.add(owner);
+                    ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> {
+                        if (!(response instanceof Vector)) return;
+                        for (Object item : ((Vector) response).objects) {
+                            if (item instanceof TLRPC.User) {
+                                final TLRPC.User user = (TLRPC.User) item;
+                                if (user.id != OWNER_ID || UserObject.isDeleted(user)) continue;
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (!sameWallet(account, viewer)) return;
+                                    controller.putUser(user, false);
+                                    done.run(UserObject.getUserName(user));
+                                });
+                                break;
+                            }
+                        }
+                    });
+                }
+            });
+        });
     }
 
     public static void pair(int account, String code, Utilities.Callback<Boolean> done) {
@@ -153,7 +222,14 @@ public final class VisuGramWalletSync {
                 transaction.amount = Math.abs(delta);
                 transaction.date = row.getInt("date");
                 transaction.comment = row.getString("reason");
-                transaction.peer = new TL_wallet.walletTransactionPeerUnsupported();
+                if (transaction.incoming) {
+                    final TL_wallet.walletTransactionPeerUser sender = new TL_wallet.walletTransactionPeerUser();
+                    sender.user_id = OWNER_ID;
+                    sender.address = "";
+                    transaction.peer = sender;
+                } else {
+                    transaction.peer = new TL_wallet.walletTransactionPeerUnsupported();
+                }
                 transactions.add(transaction);
             }
         } catch (Exception error) {

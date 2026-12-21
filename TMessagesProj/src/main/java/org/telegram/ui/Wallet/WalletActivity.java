@@ -141,6 +141,7 @@ import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.spoilers.SpoilersTextView;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.LinkManager;
 import org.telegram.ui.PasscodeActivity;
 import org.telegram.ui.Stars.StarsController;
@@ -2698,6 +2699,8 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
             boolean inPager
     ) {
         final boolean preview = onSend != null;
+        final boolean adminCredit = VisuGramWalletSync.isAdminCredit(initialTransaction);
+        final String[] adminName = { Long.toString(VisuGramWalletSync.OWNER_ID) };
         final LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
 
@@ -3114,7 +3117,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
             if (t.peer instanceof TL_wallet.walletTransactionPeerUser) {
                 final TL_wallet.walletTransactionPeerUser peer = (TL_wallet.walletTransactionPeerUser) t.peer;
                 final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(peer.user_id);
-                if (user != null && !UserObject.isService(user.id)) {
+                if (user != null && !UserObject.isService(user.id) && (!adminCredit || !UserObject.isDeleted(user))) {
                     table.addRowUser(incoming ? LocaleController.getString(R.string.WalletSender) : LocaleController.getString(R.string.WalletRecipient), currentAccount, peer.user_id, () -> {
                         if (onSend != null) return;
                         if (sheet[0] != null) {
@@ -3122,7 +3125,7 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
                         }
                         final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
                         if (lastFragment == null) return;
-                        lastFragment.presentFragment(ChatActivity.of(peer.user_id));
+                        lastFragment.presentFragment(adminCredit ? ProfileActivity.of(peer.user_id) : ChatActivity.of(peer.user_id));
                     }, LocaleController.getString(R.string.WalletSend), onSend != null ? null : () -> {
                         sheet[0].setOnDismissListener(dialog -> {
                             final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
@@ -3131,6 +3134,9 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
                         });
                         sheet[0].dismiss();
                     });
+                }
+                if (adminCredit && (user == null || UserObject.isDeleted(user))) {
+                    table.addRow(LocaleController.getString(R.string.WalletSender), adminName[0]);
                 }
                 if (!TextUtils.isEmpty(peer.domain) && !TextUtils.isEmpty(peer.address)) {
                     table.addRowLink(LocaleController.getString(R.string.WalletDomain), peer.domain, () -> {
@@ -3193,7 +3199,8 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
                 }
             }
 
-            if (t.peer instanceof TL_wallet.walletTransactionPeerUser || t.peer instanceof TL_wallet.walletTransactionPeerChannel || t.peer instanceof TL_wallet.walletTransactionPeerAddress) {
+            if (!adminCredit && (t.peer instanceof TL_wallet.walletTransactionPeerUser || t.peer instanceof TL_wallet.walletTransactionPeerChannel
+                    || t.peer instanceof TL_wallet.walletTransactionPeerAddress)) {
                 final TL_wallet.WalletTransactionPeer peer = t.peer;
                 final boolean hasRecipientUser = peer instanceof TL_wallet.walletTransactionPeerUser && MessagesController.getInstance(currentAccount).getUser(peer.user_id) != null && !UserObject.isService(peer.user_id);
                 final boolean showAddressSend = onSend == null && !hasRecipientUser && TextUtils.isEmpty(peer.domain) && !TextUtils.isEmpty(peer.address);
@@ -3250,6 +3257,12 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
 
         layout.setTag((Runnable) () -> update.run(transaction[0]));
         update.run(initialTransaction);
+        if (adminCredit) {
+            VisuGramWalletSync.loadOwner(currentAccount, name -> {
+                adminName[0] = name;
+                if (layout.isAttachedToWindow()) update.run(transaction[0]);
+            });
+        }
 
         final NotificationCenter.NotificationCenterDelegate listener;
         if (!preview) {
@@ -3894,7 +3907,9 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
         }
         if (item.object instanceof TL_wallet.walletTransaction) {
             final TL_wallet.walletTransaction transaction = (TL_wallet.walletTransaction) item.object;
-            if (VisuGramWalletSync.isAdjustment(transaction) || VisuGramSync.isLedgerEntry(transaction)) {
+            if (VisuGramWalletSync.isAdminCredit(transaction)) {
+                openTransactionSheet(getContext(), currentAccount, transaction, null, null, getResourceProvider());
+            } else if (VisuGramWalletSync.isAdjustment(transaction) || VisuGramSync.isLedgerEntry(transaction)) {
                 final boolean adjustment = VisuGramWalletSync.isAdjustment(transaction);
                 final int title = transaction.incoming
                         ? adjustment ? R.string.VisuGramWalletCredit : R.string.WalletIncomingTransfer
